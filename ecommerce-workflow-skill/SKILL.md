@@ -11,7 +11,7 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 
 最新链路为：模板与数据源检查 → 关键词和类目布局 → 提前打开竞品页、同页取数并启动评论导出 → 导出等待期间截图和填数 → 本地集合链接及卖家精灵市场报告 → 本批评价分析 → 合并评价数据源 → 市场分析及总结回填 → 浮动检查点验收 → 全图嵌入单元格 → 最终验收。
 
-这是AI串联已实现脚本的流程。`scripts/run_workflow.py` 只可用明确的 `--steps keyword_research` 复用关键词阶段，不能不带步骤参数执行，也不能用它的旧类目、市场、评论阶段代替本流程。不执行独立市场分析页、Sorftime采集、旧差评缓存、旧竞品总后处理、差评透视或切片器；全部填数结束后执行最终图片嵌入。
+使用[统一调度入口](docs/research_orchestration.md) `scripts/run_research.py start` 建立本批、调度模块和保存真实日志。脚本阶段直接执行；需要当前AI的阶段写入next-task.json，AI继续处理并用run/accept交回产物，不因待办再次请求开始授权。返回2表示尚需AI任务，返回1表示失败，均不能报完整交付。完整full范围不能跳过评价和来源验收。原有模块仍可独立调用；已有成功成果通过accept导入验收，不能伪称本次执行。`scripts/run_workflow.py` 只可用明确的 `--steps keyword_research` 复用关键词阶段，不能不带步骤参数执行，也不能用它的旧类目、市场、评论阶段代替本流程。不执行独立市场分析页、Sorftime采集、旧差评缓存、旧竞品总后处理、差评透视或切片器；全部填数结束后执行最终图片嵌入。
 
 ## 自动执行约定
 
@@ -45,6 +45,7 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 
 | 当前任务 | 读取的说明与入口 |
 | --- | --- |
+| 完整调度、单项范围、日志与断点续跑 | [统一调度](docs/research_orchestration.md)；`scripts/run_research.py` 的start/run/accept/status/reset |
 | 阶段衔接、监控和续跑 | [执行顺序](docs/new_workflow_trial.md)、[运行说明](docs/runtime_operations.md) |
 | Amazon已知确认页 | [确认页接入](docs/amazon_checkpoint.md)；同步/异步业务内处理，恢复后核验原目标 |
 | 关键词趋势和竞价 | [趋势规则](docs/keyword_trend_seasonality_rules.md)；`run_workflow.py --steps keyword_research` |
@@ -82,6 +83,8 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 持续监控命令到结束，约30秒报告实际阶段进展；连续60秒无进展即诊断，失败定点续跑。单次CDP连接最多20秒，最多恢复同一配置重连一次。只断开Playwright连接，不关闭用户浏览器。已知确认页每页最多15秒、两次提交；确认通过却跳到其它普通页面时，在原标签重进明确的原目标一次，再核验目标、邮编及插件。重进后仍失败或遇其它验证保留现场，不循环重开，不重复启动评论导出。
 
 按[验收规范](docs/delivery_checks.md)及实际修改范围完成门禁、源指纹、格式、图像像素和代表区域渲染核验。脚本退出、完成下载或生成JSON，都不等于整份报告完成；未验证的新电脑/新站点不报告已验证。
+
+完整final及评价CLI必须提供本批全部`--analyses`。重读全部原始评论并核验商品/指纹/非空、逐款优缺点及实际总结、唯一评价数据源全部原字段与分析逐行一致；失败不能用占位文字或`--allow-evaluation`绕过。只有用户明确跳过评价的独立范围才用`--skip-evaluation`，且相关区域必须为空。
 
 所有修改完成后按[最终嵌入规则](docs/final_image_embedding.md)调用既有转换命令，交付单元格图片版。逐项核对图片数量、原媒体及行高/列宽/合并不变；嵌入后不得再整体重存成品。
 

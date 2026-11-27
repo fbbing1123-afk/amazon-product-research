@@ -1,0 +1,551 @@
+"""统一安排当前独立模块，记录真实执行及检查点；语义任务交回当前AI。"""
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+
+from openpyxl import load_workbook
+
+from shared import quality_gates as gates
+from shared.asin_collection_links import infer_workbook_site, source_sheet
+from shared.marketplaces import get_marketplace
+from shared.review_completion import load_analyses
+
+
+ROOT = Path(__file__).resolve().parents[2]
+STAGES = ('keyword_research', 'category_layout', 'review_download', 'market_research',
+          'competitor_basics', 'review_analysis', 'market_narrative', 'final')
+SCOPES = {
+    'full': STAGES,
+    'market': ('keyword_research', 'category_layout', 'market_research', 'market_narrative', 'final'),
+    'keywords': ('keyword_research', 'final'),
+    'reviews': ('review_download', 'review_analysis', 'final'),
+    'competitor': ('review_download', 'competitor_basics', 'review_analysis', 'final'),
+}
+DOCS = {
+    'keyword_research': 'docs/runtime_operations.md',
+    'category_layout': 'docs/market_research_category_section_rules.md',
+    'review_download': 'docs/review_prefetch.md',
+    'market_research': 'docs/new_workflow_trial.md',
+    'competitor_basics': 'modules/competitor_analysis/workflow.md',
+    'review_analysis': 'docs/sellersprite_review_analysis.md',
+    'market_narrative': 'docs/market_narrative.md',
+    'final': 'docs/delivery_checks.md',
+}
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def sha(path):
+    with Path(path).open('rb') as handle:
+        return hashlib.file_digest(handle, 'sha256').hexdigest()
+
+
+def read_json(path):
+    return json.loads(Path(path).read_text(encoding='utf-8-sig'))
+
+
+def write_json(path, value):
+    """同目录原子替换，意外退出时保留上一次完整进度。"""
+    path = Path(path)
+    temporary = path.with_name(path.name + '.tmp')
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
+    temporary.replace(path)
+
+
+@contextmanager
+def run_lock(directory):
+    """进程结束后由系统释放文件锁，禁止两个客户端同时写同一批次。"""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / 'workflow.lock').open('a+b') as handle:
+        handle.seek(0, 2)
+        if handle.tell() == 0:
+            handle.write(b'0')
+            handle.flush()
+        handle.seek(0)
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise ValueError('本批次已有执行进程，请等待其结束') from error
+        try:
+            yield
+        finally:
+            if os.name == 'nt':
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def workbook_context(path, site=None):
+    """两组ASIN分别保序去重；商品源逐格指纹用于拒绝串批检查点。"""
+    from competitor_analysis.populate_basics import competitor_asins
+    book = load_workbook(path, rich_text=True)
+    try:
+        market = next((s for s in book if s.title.strip().endswith('市场调研')), None)
+        competitor = next((s for s in book if s.title.strip().endswith('竞品分析')), None)
+        keywords = list(dict.fromkeys(gates.ASIN_PATTERN.findall(str(market['A3'].value or '').upper()))) if market else []
+        asins = competitor_asins(competitor) if competitor else []
+        try:
+            source = source_sheet(book)
+        except ValueError:
+            source = None
+        cells = []
+        source_asins = set()
+        if source is not None:
+            asin_columns = [c.column for c in source[1] if str(c.value or '').strip().upper() == 'ASIN']
+            for row in source:
+                for cell in row:
+                    if cell.row > 1 and cell.column in asin_columns and gates.ASIN_PATTERN.fullmatch(str(cell.value or '').upper()):
+                        source_asins.add(str(cell.value).upper())
+                    link = cell.hyperlink.target if cell.hyperlink else ''
+                    # 关键词入口会把原生单元格图片转换为浮动图；图片公式不属于商品业务字段。
+                    if cell.data_type == 'f' and 'DISPIMG(' in str(cell.value).upper():
+                        continue
+                    if cell.value is not None or link:
+                        cells.append((cell.coordinate, str(cell.value) if cell.value is not None else None, link))
+        source_digest = hashlib.sha256(json.dumps(cells, ensure_ascii=False).encode('utf-8')).hexdigest()
+        selected_site = get_marketplace(site or infer_workbook_site(book)[0]).code
+        return {'keyword_asins': keywords, 'competitor_asins': asins,
+                'source_digest': source_digest, 'source_asin_count': len(source_asins), 'site': selected_site}
+    finally:
+        book.close()
+
+
+def new_run(source, directory, scope='full', site=None, postal=None):
+    source, directory = Path(source).resolve(), Path(directory).resolve()
+    if (directory / 'workflow.json').exists():
+        raise ValueError('批次已存在，请使用 run 续跑；新批次使用新目录')
+    context = workbook_context(source, site)
+    required = SCOPES[scope]
+    if scope in {'full', 'market'} and not context['source_asin_count']:
+        raise ValueError('本批商品数据源为空，不能启动完整市场业务')
+    if 'keyword_research' in required and not context['keyword_asins']:
+        raise ValueError('市场调研A3没有本批反查ASIN')
+    if 'review_download' in required and not context['competitor_asins']:
+        raise ValueError('竞品分析页没有本批竞品ASIN')
+    snapshot = directory / '00-input.xlsx'
+    if snapshot.exists() or source == snapshot:
+        raise ValueError('输入快照位置已被占用，请使用新批次目录')
+    directory.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, snapshot)
+    state = {'schema': 'research-workflow.v1', 'run_id': uuid.uuid4().hex, 'scope': scope,
+             'created_at': now(), 'status': 'pending', 'source': str(source), 'source_sha256': sha(source),
+             'snapshot': str(snapshot), 'context': context, 'postal_code': postal or get_marketplace(context['site']).postal_code,
+             'current_workbook': str(snapshot), 'python': sys.executable,
+             'stages': {s: {'status': 'pending', 'attempts': []} for s in required}}
+    write_json(directory / 'workflow.json', state)
+    workflow = Workflow(directory)
+    workflow.event('workflow_started', scope=scope, source=str(source), source_sha256=state['source_sha256'], context=context)
+    return workflow
+
+
+def download_sources(result, directory, expected):
+    """兼容现有两种下载清单，重读Excel而非信任成功标签或文件名。"""
+    from review_research.download_sellersprite_reviews import read_export
+    sources = list(result.get('sources', []))
+    for filename in result.get('manifests', []):
+        path = Path(filename)
+        path = path if path.is_absolute() else directory / path
+        manifest = read_json(path)
+        entries = manifest.get('reviews')
+        if isinstance(entries, dict):
+            entries = list(entries.values())
+        else:
+            entries = manifest.get('products', [])
+        # 允许按顺序合并定点恢复清单，后续文件替换同商品的失败记录。
+        by_asin = {r['asin']: r for r in sources}
+        for entry in entries:
+            entry = dict(entry)
+            if entry.get('source_file'):
+                source = Path(entry['source_file'])
+                entry['source_file'] = str(source if source.is_absolute() else path.parent / source)
+            by_asin[entry['asin']] = entry
+        sources = list(by_asin.values())
+    by_asin = {r['asin']: r for r in sources}
+    if len(by_asin) != len(sources) or set(by_asin) != set(expected):
+        raise ValueError('评论来源与本批竞品不一一对应，存在缺失、重复或其它商品')
+    checked = []
+    for asin in expected:
+        entry = by_asin[asin]
+        if entry.get('status', 'downloaded') not in {'downloaded', 'imported', 'incomplete_translation'}:
+            raise ValueError(f'{asin} 尚未完成下载：{entry.get("status")}')
+        path = Path(entry['source_file'])
+        path = path if path.is_absolute() else directory / path
+        payload = read_export(path, asin)
+        if not payload['review_count']:
+            raise ValueError(f'{asin} 评论导出为空，不能当作无差评')
+        if entry.get('source_sha256') and entry['source_sha256'] != payload['source_sha256']:
+            raise ValueError(f'{asin} 评论源指纹发生变化')
+        checked.append({k: payload[k] for k in ('asin', 'source_file', 'source_sha256', 'review_count', 'translation', 'warnings')})
+    return checked
+
+
+class Workflow:
+    def __init__(self, directory):
+        self.directory = Path(directory).resolve()
+        self.state = read_json(self.directory / 'workflow.json')
+        if self.state.get('schema') != 'research-workflow.v1':
+            raise ValueError('不支持的工作流状态版本')
+
+    def path(self, value):
+        path = Path(value)
+        return (path if path.is_absolute() else self.directory / path).resolve()
+
+    def event(self, event, **fields):
+        record = {'time': now(), 'run_id': self.state['run_id'], 'event': event, **fields}
+        with (self.directory / 'events.jsonl').open('a', encoding='utf-8') as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + '\n')
+
+    def save(self):
+        self.state['updated_at'] = now()
+        write_json(self.directory / 'workflow.json', self.state)
+
+    def integrity(self):
+        expected = {self.state['source']: self.state['source_sha256'], self.state['snapshot']: self.state['source_sha256']}
+        for stage in self.state['stages'].values():
+            if stage['status'] == 'succeeded':
+                expected.update(stage['files'])
+        for filename, digest in expected.items():
+            if not Path(filename).is_file() or sha(filename) != digest:
+                raise ValueError(f'原件、检查点或评论证据已变化：{filename}；请建立新批或 reset 后重新验收')
+
+    def next_stage(self):
+        return next((s for s, item in self.state['stages'].items() if item['status'] != 'succeeded'), None)
+
+    def task(self, stage, reason):
+        task = {'run_id': self.state['run_id'], 'stage': stage, 'status': self.state['stages'][stage]['status'],
+                'reason': reason, 'workbook': self.state['current_workbook'], 'context': self.state['context'],
+                'documentation': str(ROOT / DOCS[stage]), 'sources': self.state.get('sources', []),
+                'completion': 'AI继续执行本阶段独立入口，再用 run --recipe 记录命令；已有成果可用 accept --result 导入并验收。',
+                'result_fields': {'workbook': '本阶段检查点绝对路径',
+                                  'analyses': '评价阶段必须提供本批全部分析JSON路径列表',
+                                  'manifests': '下载阶段提供现有下载manifest.json路径列表'},
+                'notes': '保留成功结果；下载失败后先核对未完成导出和已落盘文件，定点恢复，不自动重复点击。'}
+        write_json(self.directory / 'next-task.json', task)
+        return task
+
+    def validate(self, stage, result):
+        path = self.path(result.get('workbook', self.state['current_workbook']))
+        gates.validate_zip_package(path)
+        context = workbook_context(path, self.state['context']['site'])
+        if context != self.state['context']:
+            raise ValueError('检查点的商品源或两组ASIN与本批不一致，禁止复用')
+        files = {str(path): sha(path)}
+        extra = {}
+        if stage == 'keyword_research':
+            gates.validate_keyword_research(path)
+        elif stage == 'category_layout':
+            gates.validate_category_layout(path)
+        elif stage == 'review_download':
+            sources = download_sources(result, self.directory, context['competitor_asins'])
+            files.update({r['source_file']: r['source_sha256'] for r in sources})
+            extra['sources'] = sources
+        elif stage == 'market_research':
+            gates.validate_category_research(path)
+            gates.validate_overview_charts(path)
+        elif stage == 'competitor_basics':
+            gates.validate_competitor_basics(path, require_evaluation_blank=False)
+        elif stage == 'review_analysis':
+            paths = [self.path(p) for p in result.get('analyses', [])]
+            analyses = load_analyses(paths)
+            gates.validate_competitor_review_analysis(path, analyses=analyses, require_sources=True)
+            downloaded = {s['asin']: s['source_sha256'] for s in self.state.get('sources', [])}
+            if {a['asin']: a['source_sha256'] for a in analyses} != downloaded:
+                raise ValueError('评价分析来源与本批已验收下载不一致')
+            files.update({str(p): sha(p) for p in paths})
+            extra['analyses'] = [str(p) for p in paths]
+        elif stage == 'market_narrative':
+            gates.validate_market_narrative(path)
+        elif stage == 'final':
+            self.validate_final(path)
+        return path, files, extra
+
+    def validate_final(self, path):
+        scope = self.state['scope']
+        analyses = load_analyses(self.state.get('analyses', []))
+        if scope == 'full':
+            gates.validate_final_package(path, template_path=Path(self.state['snapshot']), review_analyses=analyses)
+        else:
+            if scope in {'keywords', 'market'}:
+                gates.validate_keyword_research(path)
+            if scope == 'market':
+                gates.validate_category_research(path)
+                gates.validate_overview_charts(path)
+                gates.validate_market_narrative(path)
+            if scope in {'reviews', 'competitor'}:
+                gates.validate_competitor_review_analysis(path, analyses=analyses, require_sources=True)
+
+    def accept(self, stage, result, *, imported=True):
+        if imported and stage == 'final':
+            raise ValueError('final必须由统一入口执行强制验收和嵌入，不能导入完成标记')
+        if stage != self.next_stage():
+            raise ValueError('只能验收当前待办阶段，不能跳过前置阶段或覆盖成功结果')
+        try:
+            path, files, extra = self.validate(stage, result)
+        except Exception as error:
+            if imported:
+                self.state['stages'][stage].update(status='failed', error=str(error))
+                self.state['status'] = 'failed'
+                self.event('checkpoint_rejected', stage=stage, error=str(error))
+                self.save()
+                self.task(stage, str(error))
+            raise
+        item = self.state['stages'][stage]
+        item.pop('error', None)
+        item.update(status='succeeded', workbook=str(path), files=files, finished_at=now())
+        self.state.update(extra, current_workbook=str(path), status='running')
+        self.event('checkpoint_imported' if imported else 'stage_succeeded', stage=stage, workbook=str(path), files=files)
+        self.save()
+
+    def command(self, stage, attempt, index, spec):
+        """参数数组直接启动，不经shell；分别落盘真实输出和退出码。"""
+        argv = spec['argv']
+        if not isinstance(argv, list) or not argv or not all(isinstance(v, str) and v for v in argv):
+            raise ValueError('命令argv必须是非空字符串数组，禁止shell命令拼接')
+        stdout, stderr = attempt / f'{index}.stdout.log', attempt / f'{index}.stderr.log'
+        record = {'stage': stage, 'argv': argv, 'cwd': str(ROOT), 'started_at': now(),
+                  'stdout': str(stdout), 'stderr': str(stderr)}
+        self.event('command_started', **record)
+        start = time.monotonic()
+        timeout = float(spec.get('timeout', 3600))
+        if timeout <= 0:
+            raise ValueError('命令超时必须大于0')
+        env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
+        env['PYTHONPATH'] = str(ROOT / 'modules') + os.pathsep + str(ROOT)
+        runtime = ROOT / '.workflow-state/runtime.json'
+        if runtime.exists() and read_json(runtime).get('node_modules'):
+            env['CODEX_NODE_MODULES'] = read_json(runtime)['node_modules']
+        process = None
+        try:
+            with stdout.open('wb') as out, stderr.open('wb') as err:
+                process = subprocess.Popen(argv, cwd=ROOT, env=env, stdout=out, stderr=err)
+                while True:
+                    try:
+                        remaining = max(0.01, timeout - (time.monotonic() - start))
+                        code = process.wait(timeout=min(30, remaining))
+                        break
+                    except subprocess.TimeoutExpired:
+                        elapsed = time.monotonic() - start
+                        self.event('command_progress', stage=stage, pid=process.pid, elapsed_seconds=round(elapsed, 2))
+                        print(json.dumps({'stage': stage, 'status': 'running', 'elapsed_seconds': round(elapsed),
+                                          'stdout': str(stdout), 'stderr': str(stderr)}, ensure_ascii=False), flush=True)
+                        if elapsed >= timeout:
+                            raise TimeoutError(f'{stage} 命令超过 {timeout:g} 秒，保留日志和页面后定点恢复')
+        except BaseException as error:
+            if process is not None and process.poll() is None:
+                process.terminate()
+                process.wait(timeout=10)
+            record.update(error=str(error), exit_code=process.returncode if process else None)
+            raise
+        else:
+            record['exit_code'] = code
+            if code:
+                raise RuntimeError(f'{stage} 命令退出码{code}；检查 {stderr} 和 {stdout}')
+        finally:
+            record.update(finished_at=now(), elapsed_seconds=round(time.monotonic()-start, 3))
+            self.event('command_finished', **record)
+            self.state['stages'][stage]['attempts'][-1]['commands'].append(record)
+            self.save()
+
+    def defaults(self, stage, attempt):
+        python = self.state['python']
+        current = self.state['current_workbook']
+        if stage == 'keyword_research':
+            output = attempt / 'keywords.xlsx'
+            return {'commands': [{'argv': [python, 'scripts/run_workflow.py', '--source', current,
+                    '--python', python, '--output-dir', str(attempt / 'cache'), '--final-output', str(output),
+                    '--steps', 'keyword_research', '--site', self.state['context']['site'],
+                    '--amazon-postal-code', self.state['postal_code'], '--keyword-ppc-bid-mode', 'latest-week',
+                    '--keyword-trends-use-existing-browser']}], 'workbook': str(output)}
+        if stage == 'review_download':
+            if self.state['stages'][stage]['attempts']:
+                return None
+            if self.state['context']['site'] != 'US':
+                return None
+            if 'category_layout' in self.state['stages']:
+                argv = [python, 'scripts/run_review_prefetch.py', '--workbook', current]
+            else:
+                argv = [python, 'modules/review_research/download_sellersprite_reviews.py',
+                        *self.state['context']['competitor_asins']]
+            return {'commands': [{'argv': [*argv, '--output-dir', str(attempt / 'download'),
+                    '--postal-code', self.state['postal_code']]}], 'discover_downloads': True}
+        return None
+
+    def drive(self, recipe=None, retry=False):
+        """持续执行可用脚本；需要AI时输出任务，未完成返回2，失败返回1。"""
+        self.integrity()
+        recipes = (recipe or {}).get('stages', {})
+        if set(recipes) - set(self.state['stages']) or 'final' in recipes:
+            raise ValueError('recipe包含本批范围外阶段或保留的final阶段；最终验收和嵌入不能替换')
+        if self.next_stage() is None and self.state['status'] in {'completed', 'completed_scope'}:
+            return 0
+        while stage := self.next_stage():
+            item = self.state['stages'][stage]
+            if item['status'] in {'failed', 'running'} and not retry:
+                self.task(stage, '前次失败或被中断，先核对日志和已有导出，再明确 --retry 或 accept 导入成果')
+                return 1
+            attempt = self.directory / stage / f'attempt-{len(item["attempts"]) + 1:03d}'
+            attempt.mkdir(parents=True, exist_ok=True)
+            spec = recipes.get(stage) or self.defaults(stage, attempt)
+            if spec is None and stage != 'final':
+                item['status'] = 'waiting_ai'
+                self.state['status'] = 'waiting_ai'
+                self.event('stage_waiting_ai', stage=stage)
+                self.save()
+                self.task(stage, '需要当前AI读取规则，完成语义、页面操作或定点恢复；不是完整交付')
+                return 2
+            item.update(status='running', started_at=now())
+            item.pop('error', None)
+            item.pop('finished_at', None)
+            item['attempts'].append({'started_at': now(), 'directory': str(attempt), 'commands': []})
+            self.state['status'] = 'running'
+            self.event('stage_started', stage=stage, attempt=str(attempt))
+            self.save()
+            try:
+                if stage == 'final':
+                    from shared.cell_image_embedding import embed_final_images
+                    current = Path(self.state['current_workbook'])
+                    self.validate_final(current)
+                    output = attempt / 'report-embedded.xlsx'
+                    embedding = embed_final_images(current, output)
+                    write_json(attempt / 'embedding.json', embedding)
+                    spec = {'workbook': str(output)}
+                    self.event('images_embedded', output=str(output), embedded=embedding['embedded'])
+                else:
+                    spec = json.loads(json.dumps(spec))
+                    substitutions = {'{python}': self.state['python'], '{workbook}': self.state['current_workbook'],
+                                     '{run_dir}': str(self.directory), '{attempt}': str(attempt),
+                                     '{site}': self.state['context']['site'], '{postal_code}': self.state['postal_code']}
+                    def expand(value):
+                        if isinstance(value, str):
+                            for key, replacement in substitutions.items():
+                                value = value.replace(key, replacement)
+                            return value
+                        if isinstance(value, list):
+                            return [expand(v) for v in value]
+                        if isinstance(value, dict):
+                            return {k: expand(v) for k, v in value.items()}
+                        return value
+                    spec = expand(spec)
+                    if not spec.get('commands'):
+                        raise ValueError('run阶段必须提供commands；复用已有成果请用accept，不能伪称本次执行')
+                    for index, command in enumerate(spec['commands'], 1):
+                        self.command(stage, attempt, index, command)
+                    if spec.get('discover_downloads'):
+                        manifests = sorted((attempt / 'download').rglob('manifest.json'))
+                        spec['manifests'] = [str(p) for p in manifests]
+                        if not manifests:
+                            raise ValueError('下载命令未生成本次清单')
+                        manifest = read_json(manifests[-1])
+                        for key in ('market_checkpoint', 'product_images', 'basics', 'metrics'):
+                            candidate = manifest.get(key)
+                            if isinstance(candidate, dict) and candidate.get('output'):
+                                spec['workbook'] = candidate['output']
+                                break
+                self.integrity()
+                self.accept(stage, spec, imported=False)
+                item['attempts'][-1]['finished_at'] = now()
+                self.save()
+            except (Exception, KeyboardInterrupt) as error:
+                item.update(status='failed', error=str(error), finished_at=now())
+                item['attempts'][-1].update(error=str(error), finished_at=item['finished_at'])
+                self.state['status'] = 'failed'
+                self.event('stage_failed', stage=stage, error=str(error))
+                self.save()
+                self.task(stage, str(error))
+                return 1
+            retry = False
+        self.state['status'] = 'completed' if self.state['scope'] == 'full' else 'completed_scope'
+        self.state['finished_at'] = now()
+        self.event('workflow_finished', scope=self.state['scope'], workbook=self.state['current_workbook'])
+        self.save()
+        (self.directory / 'next-task.json').unlink(missing_ok=True)
+        return 0
+
+    def reset(self, stage, reason):
+        """保留全部旧产物和日志，只撤销指定阶段及后续成功标记。"""
+        if stage not in self.state['stages'] or not reason.strip():
+            raise ValueError('需要本批有效阶段和重置原因')
+        stages = list(self.state['stages'])
+        index = stages.index(stage)
+        for name in stages[index:]:
+            item = self.state['stages'][name]
+            self.state.setdefault('history', []).append(json.loads(json.dumps({'stage': name, **item})))
+            self.state['stages'][name] = {'status': 'pending', 'attempts': item['attempts']}
+        previous = self.state['stages'][stages[index-1]] if index else None
+        self.state['current_workbook'] = previous['workbook'] if previous and previous['status'] == 'succeeded' else self.state['snapshot']
+        if 'review_download' in stages[index:]:
+            self.state.pop('sources', None)
+        if 'review_analysis' in stages[index:]:
+            self.state.pop('analyses', None)
+        self.state['status'] = 'pending'
+        self.state.pop('finished_at', None)
+        self.event('stages_reset', stage=stage, reason=reason)
+        self.save()
+        (self.directory / 'next-task.json').unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='action', required=True)
+    start = sub.add_parser('start', help='建立本批并持续执行至完成或需要AI任务')
+    start.add_argument('--source', type=Path, required=True)
+    start.add_argument('--scope', choices=SCOPES, default='full')
+    start.add_argument('--site')
+    start.add_argument('--postal-code')
+    run = sub.add_parser('run', help='从检查点续跑，已成功阶段不再执行')
+    run.add_argument('--retry', action='store_true')
+    accept = sub.add_parser('accept', help='只读验收AI或独立入口已完成的成果，再继续后续阶段')
+    accept.add_argument('--stage', choices=STAGES, required=True)
+    accept.add_argument('--result', type=Path, required=True)
+    sub.add_parser('status', help='核验指纹并显示本批真实状态')
+    reset = sub.add_parser('reset', help='撤销指定阶段及后续标记，不删除产物')
+    reset.add_argument('--stage', choices=STAGES, required=True)
+    reset.add_argument('--reason', required=True)
+    for command in (start, run, accept, reset, sub.choices['status']):
+        command.add_argument('--run-dir', type=Path, required=True)
+    for command in (start, run, accept):
+        command.add_argument('--recipe', type=Path, help='本机阶段命令JSON，参数数组执行，不使用shell')
+    args = parser.parse_args()
+    try:
+        with run_lock(args.run_dir):
+            workflow = (new_run(args.source, args.run_dir, args.scope, args.site, args.postal_code)
+                        if args.action == 'start' else Workflow(args.run_dir))
+            if args.action == 'reset':
+                workflow.reset(args.stage, args.reason)
+                code = 2
+            elif args.action == 'status':
+                workflow.integrity()
+                code = 0 if workflow.state['status'].startswith('completed') else 2
+            else:
+                workflow.integrity()
+                if args.action == 'accept':
+                    workflow.accept(args.stage, read_json(args.result))
+                recipe = read_json(args.recipe) if args.recipe else None
+                code = workflow.drive(recipe, getattr(args, 'retry', False))
+            print(json.dumps({'status': workflow.state['status'], 'scope': workflow.state['scope'],
+                              'next_stage': workflow.next_stage(), 'workbook': workflow.state['current_workbook'],
+                              'run_dir': str(workflow.directory)}, ensure_ascii=False, indent=2))
+            return code
+    except (ValueError, OSError, KeyError, gates.QualityGateError) as error:
+        print(str(error), file=sys.stderr)
+        return 1

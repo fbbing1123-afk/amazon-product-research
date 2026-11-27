@@ -47,11 +47,11 @@ def verify_analysis(analysis):
     return packet, checked
 
 
-def merged_data(workbook, analyses):
+def merged_data(workbook, analyses, *, allow_existing=False):
     """按竞品顺序分组、组内保持源行顺序；共享变体评论不跨商品去重。"""
     book = load_workbook(workbook, rich_text=True)
     try:
-        if SHEET_NAME in book.sheetnames:
+        if SHEET_NAME in book.sheetnames and not allow_existing:
             raise ValueError('报告已有评价数据源，请使用合并前检查点，避免重复追加或覆盖人工修改')
         sheets = [s for s in book if s.title.endswith('竞品分析')]
         if len(sheets) != 1:

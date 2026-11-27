@@ -1,6 +1,6 @@
 # 亚马逊选品调研自动化｜当前测试版
 
-本版本为20261127-test1，执行截至2026-11-27确认的最新流程；包含类目前10和市场分析自动填写，旧包不会自动更新。无需选择新旧流程。先阅读 [开始使用.txt](开始使用.txt) 和 [使用指南](ecommerce-workflow-skill/docs/使用指南.md)。
+当前源码新增统一调度、断点续跑和评价/评论来源强制验收，包含类目前10及市场分析自动填写。桌面已分发的20261127-test1包保持原快照，不会自动更新；本次未重新打包。无需选择新旧流程。先阅读 [开始使用.txt](开始使用.txt) 和 [使用指南](ecommerce-workflow-skill/docs/使用指南.md)。
 
 ## 准备与填写
 
@@ -15,14 +15,14 @@
 
 上传已填写的工作簿并要求分析后，AI会自动继续各阶段，不要求再次确认开始。站点按用户指定、商品源链接、竞品链接依次确定，无信息才默认美国；邮编自动读取已有配置。评分等空白及模块页名前缀差异不影响启动。
 
-各阶段由AI按 [执行顺序](ecommerce-workflow-skill/docs/new_workflow_trial.md) 衔接，交付前执行 [验收规范](ecommerce-workflow-skill/docs/delivery_checks.md)。目前不是单个命令完成全部业务，不能无参数运行旧总入口。
+从[统一入口](ecommerce-workflow-skill/docs/research_orchestration.md) `scripts/run_research.py start` 建立本批并调度现有模块；需要AI的步骤生成待办，由当前AI继续完成。完整运行、单项范围及续跑均保留，原模块可独立调用。完整报告必须核验全部评价、原始评论及唯一源页，未完成阶段不能标记完整交付；交付要求见[验收规范](ecommerce-workflow-skill/docs/delivery_checks.md)。旧 `run_workflow.py` 仍只复用关键词阶段。
 
 Amazon已知确认页按[接入说明](ecommerce-workflow-skill/docs/amazon_checkpoint.md)在业务内唤醒目标页、尝试勾选并继续。确认通过却跳到其它普通页面时自动重进原目标一次，随后核验目标、邮编及插件；仍失败则保留进度。已启动评论导出不重复触发。已使用用户Excel进行美国站真实试跑，实际确认恢复及剩余限制见接入说明；上述功能已纳入当前main主线；本轮业务验证范围保持不变。
 
 ## 测试与版本
 
-本次改动、验证范围、已知限制和同事测试步骤见[测试版说明](ecommerce-workflow-skill/docs/test_release_20261127.md)，日常操作见使用指南。最终图片采用WPS单元格图片格式，请用WPS查看。12站支持指集合链接格式，当前新版完整业务主要验证美国站。新电脑需核验本机账号、插件及实际采集。
+固定20261127-test1包的改动、验证范围和同事测试步骤见[测试版说明](ecommerce-workflow-skill/docs/test_release_20261127.md)，本次新增功能见[统一调度说明](ecommerce-workflow-skill/docs/research_orchestration.md)及CHANGELOG，日常操作见使用指南。最终图片采用WPS单元格图片格式，请用WPS查看。12站支持指集合链接格式，当前新版完整业务主要验证美国站。新电脑需核验本机账号、插件及实际采集。
 
 同事测试包不带Git历史、账号状态、真实商品数据、截图、旧评价缓存或依赖目录；包含已确认的空数据源模板。包内 `PACKAGE-MANIFEST.json` 标明源提交及文件SHA256。
 
-GitHub默认main提供当前主线源码，桌面20261127-test1测试包固定对应7787304；本次主线同步仅补充发布状态说明，业务代码与该包一致。GitHub的“Code → Download ZIP”是源码快照，不含测试包生成器附加的PACKAGE-MANIFEST.json；独立测试包以包内清单为准，无需GitHub账号即可使用。维护者打包方式见 [分发说明](ecommerce-workflow-skill/docs/distribution.md)。
+桌面20261127-test1测试包固定对应7787304，GitHub main此前同步至30bf298。本次调度与强制验收在本地功能分支维护，按用户要求提交后不推送；桌面旧包及GitHub尚不包含这些新增功能。GitHub的“Code → Download ZIP”是源码快照，不含测试包生成器附加的PACKAGE-MANIFEST.json；独立测试包以包内清单为准。维护者打包方式见 [分发说明](ecommerce-workflow-skill/docs/distribution.md)。

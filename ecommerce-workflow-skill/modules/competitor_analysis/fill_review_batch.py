@@ -103,11 +103,13 @@ def fill_batch(workbook, output, analyses, summary):
         # 先保存临时回填结果，评论合并和逐行验收成功后才产生最终文件。
         with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
             staged = Path(temporary) / 'filled.xlsx'
+            merged = Path(temporary) / 'merged.xlsx'
             book.save(staged)
-            source_result = merge_sources(staged, output, analyses)
+            source_result = merge_sources(staged, merged, analyses)
+            validate_competitor_review_analysis(merged, analyses=analyses, require_sources=True)
+            merged.replace(output)
     finally:
         book.close()
-    validate_competitor_review_analysis(output)
     return {'output': str(output), 'products': len(asins), 'summary_row': summary_row,
             'review_source_sheet': source_result['sheet'], 'review_source_rows': source_result['reviews']}
 

@@ -9,8 +9,10 @@ MODULES_DIR = Path(__file__).resolve().parents[1] / "modules"
 if str(MODULES_DIR) not in sys.path:
     sys.path.insert(0, str(MODULES_DIR))
 
+from shared.cell_image_embedding import embed_final_images
 from shared.image_conversion import make_wps_embedded_version
 from shared.quality_gates import validate_final_package
+from shared.review_completion import load_analyses
 
 
 def main() -> int:
@@ -30,24 +32,30 @@ def main() -> int:
     parser.add_argument(
         "--allow-evaluation",
         action="store_true",
-        help="竞品评价分析已执行时允许评价区域非空。",
+        help="兼容旧参数；现在默认强制验收评价及评论来源。",
     )
+    parser.add_argument('--skip-evaluation', action='store_true', help='用户明确跳过评价时使用，评价区域必须为空')
+    parser.add_argument('--analyses', type=Path, nargs='+', help='本批全部已校验评价JSON，完整报告必需')
     args = parser.parse_args()
-
-    temp_output = args.temp_output or args.output.with_name(
-        args.output.stem + "_temp.xlsx"
-    )
-    make_wps_embedded_version(
-        original=args.original,
-        floating_workbook=args.floating_workbook,
-        output=args.output,
-        temp_output=temp_output,
-        embed_extra_sheets=set(args.embed_extra_sheet),
-    )
+    if args.allow_evaluation and args.skip_evaluation:
+        parser.error('--allow-evaluation 与 --skip-evaluation 不能同时使用')
+    analyses = load_analyses(args.analyses) if args.analyses else None
+    # 先验收浮动检查点，缺评价或来源时不能先生成貌似完整的交付文件。
+    validate_final_package(args.floating_workbook, require_evaluation_blank=args.skip_evaluation,
+                           template_path=args.original, review_analyses=analyses)
+    if args.temp_output or args.embed_extra_sheet:
+        # 显式历史参数保留原恢复能力，当前统一入口不走这条分支。
+        make_wps_embedded_version(
+            original=args.original, floating_workbook=args.floating_workbook, output=args.output,
+            temp_output=args.temp_output or args.output.with_name(args.output.stem + '_temp.xlsx'),
+            embed_extra_sheets=set(args.embed_extra_sheet))
+    else:
+        embed_final_images(args.floating_workbook, args.output)
     reports = validate_final_package(
         args.output,
-        require_evaluation_blank=not args.allow_evaluation,
+        require_evaluation_blank=args.skip_evaluation,
         template_path=args.original,
+        review_analyses=analyses,
     )
     for report in reports:
         print(report.as_dict())

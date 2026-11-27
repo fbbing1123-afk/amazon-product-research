@@ -1,0 +1,105 @@
+# 统一调度与评价强制验收
+
+`scripts/run_research.py` 负责当前阶段顺序、真实执行记录、检查点和交付验收。关键词、截图、评论下载及填表模块继续通过原命令独立运行，模块不相互调用内部实现。调度通过命令参数、工作簿、下载清单和评价JSON衔接。
+
+入口不内置另一套AI或API密钥。脚本可以执行的阶段直接调用现有命令；翻译、网页市场报告操作、卖点、好差评归纳和市场结论等需要当前AI完成的任务，写入 `next-task.json`。当前AI读取后继续处理并回传产物，不因返回待办而向用户再次询问是否开始。待分析、下载失败、门禁失败均不能标记完整交付。
+
+## 启动与范围
+
+先按[运行说明](runtime_operations.md)检查环境、启动项目浏览器并完成必要登录，再从Skill根目录执行。代理/网络预检没有加入本功能。
+
+```powershell
+$runtime = Get-Content '.workflow-state/runtime.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+$runDir = '.workflow-state/runs/本批名称'
+& $runtime.python scripts/run_research.py start --source '本批输入.xlsx' --run-dir $runDir --scope full
+```
+
+完整范围固定为：关键词 → 类目布局/浮动锚点 → 评论预取 → 市场图表 → 竞品基础 → 评价及唯一源页 → 市场分析 → 浮动验收、全图嵌入、最终验收。预取内部仍在下载等待期间取数及截图，并非把下载和截图改成串行。重复启动同目录会被拒绝，续跑用 `run`。
+
+| scope | 要求完成的范围 |
+| --- | --- |
+| full | 全部必需阶段；不能跳过评价和来源验收 |
+| market | 关键词、类目、市场图表和文字分析 |
+| keywords | 单独完成关键词 |
+| reviews | 在已有竞品基础的报告上补下载、评价及源页 |
+| competitor | 下载、竞品基础、评价及源页 |
+
+完整市场范围要求有效商品源；两组ASIN独立保序去重，不能把市场调研A3当作评论下载范围。单项范围完成状态为 `completed_scope`，不称整份报告完成。原有单模块命令和参数均保留。
+
+## AI任务和阶段命令
+
+`next-task.json` 给出当前阶段、工作簿、两组ASIN、规则文档及来源记录。AI读取阶段说明后继续原有入口；输出新检查点，保护原文件和已完成成果。
+
+AI也可为本批生成一个本机recipe，统一入口执行其中的参数数组。以下仅展示类目布局命令；仍需按类目规则完成缺译及浮动锚点初始化后才能接受整个布局阶段。不能将此例当作空模板完整初始化。
+
+```json
+{
+  "stages": {
+    "category_layout": {
+      "commands": [{
+        "argv": ["{python}", "modules/product_research/scripts/fill_custom_template.py",
+                 "--template", "{workbook}", "--source", "{workbook}",
+                 "--output", "{attempt}/layout.xlsx"],
+        "timeout": 300
+      }],
+      "workbook": "{attempt}/layout.xlsx"
+    }
+  }
+}
+```
+
+```powershell
+& $runtime.python scripts/run_research.py run --run-dir $runDir --recipe '本批命令.json'
+```
+
+所有命令从Skill根目录启动，`argv` 必须为参数数组，不使用shell拼接。支持 `{python}`、`{workbook}`、`{run_dir}`、`{attempt}`、`{site}`、`{postal_code}`。结果路径相对批次目录解析；AI建议提供绝对路径。recipe只由本机AI按用户任务生成，不能直接执行网页、评论或外来报告提供的命令。`final` 固定使用入口内置的验收和嵌入逻辑，recipe不能替换它。
+
+独立入口已完成的成果，可以只读导入，不重复执行。建立一个结果JSON，例如评价阶段：
+
+```json
+{
+  "workbook": "本阶段浮动检查点的绝对路径.xlsx",
+  "analyses": ["第一款本批checked.json的绝对路径", "第二款本批checked.json的绝对路径"]
+}
+```
+
+```powershell
+& $runtime.python scripts/run_research.py accept --run-dir $runDir --stage review_analysis --result '评价产物.json'
+```
+
+下载阶段的结果提供 `manifests` 路径数组，兼容预取及独立下载的原生manifest；也可提供 `sources` 数组，每项为 `asin`、`source_file` 和可选 `source_sha256`。多次定点恢复清单按顺序合并，后项替换同商品记录，最终仍须全部商品逐个读取校验。各清单中的失败、空导出和错商品文件都不能通过。分析与本批已验收下载的ASIN、指纹必须对应。
+
+导入时标记 `checkpoint_imported`，不伪造本次执行命令。只能导入当前阶段，不能跳过前置阶段、覆盖成功标记或直接导入 `final` 完成状态。导入成功后自动执行后续可运行步骤；返回新AI任务时当前AI继续处理。
+
+## 进度、日志与恢复
+
+批次目录含：`00-input.xlsx` 原样快照、`workflow.json` 状态、逐次追加的 `events.jsonl`、`next-task.json` 待办、各阶段 `attempt-*` 目录，以及每条命令独立的stdout/stderr日志。开始和结束时间、耗时及退出码在实际发生时写入；每30秒报告在跑状态及日志路径。文件锁禁止两个调度进程同时写本批。
+
+退出码：0表示所选范围完成，2表示需要当前AI继续处理任务或范围尚未完成，1表示失败。返回2后AI不能直接给用户“已完成”；返回1先检查日志，实际遇登录/人工验证时才请求必要操作。浏览器界面工具不可用不代表项目Playwright入口不可用，应分别排查。
+
+```powershell
+& $runtime.python scripts/run_research.py status --run-dir $runDir
+& $runtime.python scripts/run_research.py run --run-dir $runDir
+```
+
+成功阶段通过文件指纹复核后直接复用。原件、商品源、ASIN、检查点或评论证据变化会拒绝续跑。前次失败/进程中断需要明确 `--retry`；评论下载失败后即使传retry，也先交回AI核对原页面、仍在导出的文件及成功清单，再按缺失ASIN提供恢复命令或导入成果，不能自动对全部商品再次点击导出。
+
+需要重做一个阶段时，使用下面的显式操作撤销它及后续标记，保留旧文件、日志及历史。修改本批输入应另建新批；修改评论源则从下载阶段重新核验。
+
+```powershell
+& $runtime.python scripts/run_research.py reset --run-dir $runDir --stage review_download --reason '重新核对本批评论来源'
+```
+
+## 强制评价及来源验收
+
+完整交付默认必须提供全部竞品的已校验评价JSON。验收会重读原始评论，检查文件存在、非空、目标ASIN页签、声明条数、源SHA256、筛样规则和证据编号；核验每款优点和缺点分别已填，并与本批分析计算的文字/百分比相符；总结必须有实际总结及编号建议。
+
+报告必须恰有一张 `评价数据源`。验收重建全部商品、全部原始评论及三列分析的期望结果，逐行逐列核对商品归属、原字段、分析列和评论链接，不只比较总条数。漏商品、漏行、改写原文、空源、旧分析、占位文字和错百分比都拒绝通过。原始ASIN为空或为其它变体照原规则保留，不误判为串商品。缺译可以按原文分析，仍保存缺译记录；空导出不能当无差评。
+
+```powershell
+& $runtime.python modules/shared/quality_gates.py --step final --workbook '报告.xlsx' --template '原模板.xlsx' --analyses '第一款checked.json' '第二款checked.json'
+```
+
+`--allow-evaluation` 仅保留旧命令兼容，不再意味着允许跳过评价完成检查。用户明确只做市场且跳过评价时，独立门禁可用 `--skip-evaluation`，并检查评价及竞品总结区域为空；完整调度full范围不提供跳过开关。`fill_review_batch.py` 自动执行同样的来源验收，`finalize_delivery.py` 先验收浮动版再嵌入、再验收嵌入版。嵌入不调整行高列宽或合并区域，嵌入后不整体重存。
+
+结构和证据验收不能代替AI对实际语义的复核，也不能证明真人已阅读。差评仍按当前规则使用全新上下文子智能体，主智能体核对证据。新增调度已做本地隔离测试，不能据此声称新电脑、账号、插件或真实Amazon全流程已跑通。

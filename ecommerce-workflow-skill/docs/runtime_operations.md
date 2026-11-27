@@ -36,6 +36,8 @@ $browser.cdp_url
 
 ## 关键词阶段
 
+完整运行、单项范围及续跑统一从 `scripts/run_research.py` 进入，详见[统一调度](research_orchestration.md)。原独立命令继续可用；完成后用accept导入检查点，或将参数数组交给run的recipe执行。不要用无参数旧总调度替代当前入口。
+
 ```powershell
 $runtime = Get-Content -LiteralPath '.workflow-state/runtime.json' -Raw -Encoding UTF8 | ConvertFrom-Json
 $env:CODEX_NODE_MODULES=$runtime.node_modules

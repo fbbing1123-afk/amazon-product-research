@@ -61,7 +61,7 @@ def text(value: object) -> str:
 
 def find_sheet(workbook, suffix: str):
     return next(
-        (sheet for sheet in workbook.worksheets if sheet.title.endswith(suffix)),
+        (sheet for sheet in workbook.worksheets if sheet.title.strip().endswith(suffix)),
         None,
     )
 
@@ -503,7 +503,7 @@ def validate_category_research(
         for row in rows:
             levels = [
                 column
-                for column in (*range(1, 6), 10)
+                for column in (*range(1, 6), *range(10, sheet.max_column + 1))
                 if sheet.cell(row, column).value not in (None, "")
             ]
             if not levels:
@@ -554,6 +554,29 @@ def validate_category_research(
         )
     finally:
         workbook.close()
+
+
+def validate_category_layout(path: Path) -> GateReport:
+    """预取前只验收布局与浮动锚点，不把占位图当成已经采集的真实截图。"""
+    report = validate_category_research(path, screenshot_limit=0)
+    book = load_workbook(path, rich_text=True)
+    try:
+        sheet = find_sheet(book, '市场调研')
+        header = find_row(sheet, '一级类目')
+        boundaries = [find_row_containing(sheet, label) for label in ('数据分析概览', '市场数据分析')]
+        end = min(row for row in boundaries if row is not None and row > header)
+        images = sheet_image_evidence(path, book, sheet)
+        failures = []
+        for row in range(header + 1, end):
+            if text(sheet.cell(row, 1).value):
+                image = images.get((row, 6))
+                if image is None or image.in_cell:
+                    failures.append(f'第 {row} 行缺少类目浮动图片锚点，先初始化布局或恢复浮动检查点')
+        if failures:
+            raise QualityGateError('category_layout', failures)
+    finally:
+        book.close()
+    return GateReport('category_layout', path, report.metrics)
 
 
 def validate_overview_charts(path: Path) -> GateReport:
@@ -709,10 +732,10 @@ def validate_competitor_basics(
         if sheet is None:
             failures.append("缺少竞品分析工作表")
             raise QualityGateError("competitor_basics", failures)
-        title_asins = [
+        title_asins = list(dict.fromkeys(
             match.group(1).upper()
             for match in ASIN_PATTERN.finditer(text(sheet["A1"].value))
-        ]
+        ))
         if not title_asins:
             failures.append("竞品分析标题没有 ASIN")
             raise QualityGateError("competitor_basics", failures)
@@ -759,7 +782,8 @@ def validate_competitor_basics(
         ) and not red_comparison_values:
             failures.append("对比维度含数值，但没有检测到红色加粗富文本")
         if require_evaluation_blank:
-            for row in range(evaluation_row, evaluation_row + 3):
+            summary_row = find_row(sheet, '总结及改进方式')
+            for row in range(evaluation_row, (summary_row or evaluation_row + 2) + 1):
                 for column in columns:
                     if sheet.cell(row, column).value not in (None, ""):
                         failures.append(
@@ -782,7 +806,9 @@ def validate_competitor_basics(
         workbook.close()
 
 
-def validate_competitor_review_analysis(path: Path) -> GateReport:
+def validate_competitor_review_analysis(
+    path: Path, *, analyses: list[dict] | None = None, require_sources: bool = False,
+) -> GateReport:
     """验收评价分析已经回填，同时复用竞品基础字段门禁。"""
     report = validate_competitor_basics(path, require_evaluation_blank=False)
     failures: list[str] = []
@@ -794,25 +820,35 @@ def validate_competitor_review_analysis(path: Path) -> GateReport:
         if sheet is None or evaluation_row is None or summary_row is None:
             failures.append("竞品评价分析区域不完整")
         else:
-            title_asins = [
+            title_asins = list(dict.fromkeys(
                 match.group(1).upper()
                 for match in ASIN_PATTERN.finditer(text(sheet["A1"].value))
-            ]
+            ))
             columns = list(range(3, 3 + len(title_asins)))
+            advantage_row = find_row(sheet, '优点')
+            disadvantage_row = find_row(sheet, '缺点')
+            if advantage_row is None or disadvantage_row is None:
+                failures.append('找不到优点或缺点标签')
             for column in columns:
-                if all(
-                    sheet.cell(row, column).value in (None, "")
-                    for row in (evaluation_row, evaluation_row + 1)
-                ):
-                    failures.append(
-                        f"{get_column_letter(column)} 列优点/缺点均未回填"
-                    )
-            if sheet.cell(summary_row, 3).value in (None, ""):
+                for row, label in ((advantage_row, '优点'), (disadvantage_row, '缺点')):
+                    if row is not None and not text(sheet.cell(row, column).value):
+                        failures.append(f'{get_column_letter(column)} 列{label}未回填')
+            summary = text(sheet.cell(summary_row, 3).value)
+            if not summary:
                 failures.append("总结及改进方式为空")
+            elif not re.fullmatch(r'总结[:：]\S[^\n]*\n改进方式[:：]\s*\n?1[.、]\s*\S[\s\S]*', summary):
+                failures.append('总结须含实际总结及编号改进方式')
         if failures:
             raise QualityGateError("competitor_review_analysis", failures)
     finally:
         workbook.close()
+    if require_sources or analyses is not None:
+        from shared.review_completion import validate_sources
+        try:
+            metrics = validate_sources(path, analyses)
+        except (ValueError, KeyError, OSError) as error:
+            raise QualityGateError('competitor_review_sources', [str(error)]) from error
+        report.metrics.update(metrics)
     return GateReport(
         "competitor_review_analysis",
         path,
@@ -863,8 +899,9 @@ def validate_market_narrative(path: Path) -> GateReport:
 def validate_final_package(
     path: Path,
     *,
-    require_evaluation_blank: bool = True,
+    require_evaluation_blank: bool = False,
     template_path: Path | None = None,
+    review_analyses: list[dict] | None = None,
 ) -> list[GateReport]:
     reports = [validate_zip_package(path)]
     reports.append(validate_keyword_research(path))
@@ -872,12 +909,11 @@ def validate_final_package(
     reports.append(validate_overview_charts(path))
     reports.append(validate_market_narrative(path))
     # 当前流程的九图位于市场调研页，独立市场分析页仅由历史阶段入口检查。
-    reports.append(
-        validate_competitor_basics(
-            path,
-            require_evaluation_blank=require_evaluation_blank,
-        )
-    )
+    if require_evaluation_blank:
+        reports.append(validate_competitor_basics(path, require_evaluation_blank=True))
+    else:
+        reports.append(validate_competitor_review_analysis(
+            path, analyses=review_analyses, require_sources=True))
     if template_path is not None:
         reports.append(validate_competitor_title_format(path, template_path))
     return reports
@@ -928,9 +964,15 @@ def main() -> int:
     parser.add_argument(
         "--allow-evaluation",
         action="store_true",
-        help="竞品评价分析已执行时允许评价区域非空",
+        help="兼容旧命令；完整验收默认已强制检查评价和来源",
     )
+    parser.add_argument('--skip-evaluation', action='store_true', help='仅用户明确跳过评价时使用，要求评价区域为空')
+    parser.add_argument('--analyses', type=Path, nargs='+', help='本批全部竞品的已校验评价JSON；完整验收必需')
     args = parser.parse_args()
+    if args.skip_evaluation and args.allow_evaluation:
+        parser.error('--skip-evaluation 与 --allow-evaluation 不能同时使用')
+    from shared.review_completion import load_analyses
+    analyses = load_analyses(args.analyses) if args.analyses else None
     if args.step == "competitor_basics":
         reports = [
             validate_competitor_basics(
@@ -939,12 +981,13 @@ def main() -> int:
             )
         ]
     elif args.step == "competitor_review_analysis":
-        reports = [validate_competitor_review_analysis(args.workbook)]
+        reports = [validate_competitor_review_analysis(args.workbook, analyses=analyses, require_sources=True)]
     elif args.step == "final":
         reports = validate_final_package(
             args.workbook,
-            require_evaluation_blank=not args.allow_evaluation,
+            require_evaluation_blank=args.skip_evaluation,
             template_path=args.template,
+            review_analyses=analyses,
         )
     else:
         reports = [run_step_gate(args.step, args.workbook)]

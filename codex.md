@@ -2,6 +2,8 @@
 
 本项目统一执行当前最新版，入口为 [SKILL.md](ecommerce-workflow-skill/SKILL.md)，阶段顺序为 [当前工作流](ecommerce-workflow-skill/docs/new_workflow_trial.md)，完整交付要求集中在 [验收规范](ecommerce-workflow-skill/docs/delivery_checks.md)。本文件及Skill不要求新旧版本选择；历史实现仅保留在Git记录和必要底层依赖中。
 
+完整运行先使用[统一调度](ecommerce-workflow-skill/docs/research_orchestration.md) `scripts/run_research.py start`。按返回的next-task继续AI任务并用run/accept回传产物，不能把waiting_ai或返回2当完成。单模块入口保留；已完成成果导入验收，不重跑成功业务。完整final强制检查每款评价及全部评论来源，需要本批全部analyses文件；旧allow-evaluation参数不能绕过。源表、原评论及检查点指纹变化会拒绝续跑。
+
 用户交付已填写文件并要求分析即自动执行，不停在输入检查等待“确认开始”。站点优先用户指定，再依次识别商品源、竞品链接，无证据才默认US；邮编自动使用站点配置。正常空值不做逐格审计、不要求补齐；页名前后空白及前缀差异由读取逻辑兼容，不改原文件。
 
 - 只运行本次请求范围，原工作簿不覆盖，检查点定点续跑。空模板的市场调研A3输入关键词反查ASIN，竞品分析A1输入对比ASIN；程序生成详情链接，继续已有报告时核对标题和链接一致。

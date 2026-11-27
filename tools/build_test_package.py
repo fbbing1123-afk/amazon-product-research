@@ -35,6 +35,8 @@ REQUIRED = {
     SKILL + "scripts/make_wps_embedded_version.py", SKILL + "docs/test_release_20261127.md",
     SKILL + "modules/product_research/scripts/fill_market_narrative.py", SKILL + "docs/market_narrative.md",
     SKILL + "scripts/build_amazon_collection_link.py", SKILL + "scripts/run_review_prefetch.py",
+    SKILL + "scripts/run_research.py", SKILL + "modules/shared/research_workflow.py",
+    SKILL + "modules/shared/review_completion.py", SKILL + "docs/research_orchestration.md",
     SKILL + "modules/product_research/scripts/chart-runtime/vendor/echarts.min.js",
 }
 FORBIDDEN_PARTS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".workflow-state", "outputs", "downloads", "cache", "work"}

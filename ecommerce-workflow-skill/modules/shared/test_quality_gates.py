@@ -15,6 +15,7 @@ from shared.quality_gates import (
     QualityGateError,
     validate_keyword_research,
     validate_category_research,
+    validate_category_layout,
     validate_final_package,
 )
 
@@ -39,11 +40,11 @@ class QualityGateTests(unittest.TestCase):
                  patch('shared.quality_gates.validate_overview_charts'), \
                  patch('shared.quality_gates.validate_market_narrative'), \
                  patch('shared.quality_gates.validate_competitor_basics'):
-                self.assertTrue(validate_final_package(path))
+                self.assertTrue(validate_final_package(path, require_evaluation_blank=True))
                 sheet._images.clear()
                 book.save(path)
                 with self.assertRaisesRegex(QualityGateError, '截图缺失'):
-                    validate_final_package(path)
+                    validate_final_package(path, require_evaluation_blank=True)
             book.close()
 
     def test_embedded_category_uses_existing_large_cell_without_resizing(self):
@@ -125,9 +126,30 @@ class QualityGateTests(unittest.TestCase):
                 sheet['A3'].hyperlink = 'https://www.amazon.com/gp/bestsellers/arts-crafts/1'
                 book.save(path)
                 self.assertEqual(1, validate_category_research(path, screenshot_limit=0).metrics['rows'])
+                with self.assertRaisesRegex(QualityGateError, '浮动图片锚点'):
+                    validate_category_layout(path)
                 sheet['A3'].hyperlink = 'https://www.amazon.com/b?node=1'
                 book.save(path)
                 with self.assertRaisesRegex(QualityGateError, 'BSR'):
+                    validate_category_research(path, screenshot_limit=0)
+                book.close()
+
+    def test_deep_category_leaf_after_j_is_checked_in_its_actual_column(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'deep.xlsx'
+            for column in (11, 12):
+                book = Workbook()
+                sheet = book.active
+                sheet.title = '示例-市场调研'
+                sheet['A2'], sheet['A3'], sheet['A4'] = '一级类目', '根类目', '3.市场数据分析'
+                sheet['J3'] = '父类目'
+                leaf = sheet.cell(3, column, '真实末级类目')
+                leaf.hyperlink = 'https://www.amazon.com/gp/bestsellers/home-garden/123'
+                book.save(path)
+                self.assertEqual(1, validate_category_research(path, screenshot_limit=0).metrics['rows'])
+                leaf.hyperlink = None
+                book.save(path)
+                with self.assertRaisesRegex(QualityGateError, '真实末级类目'):
                     validate_category_research(path, screenshot_limit=0)
                 book.close()
 
