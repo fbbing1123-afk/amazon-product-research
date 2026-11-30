@@ -29,6 +29,9 @@ CAPTURE_WIDTH = 1600
 
 sys.path.insert(0, str((Path(__file__).resolve().parent / "../..").resolve()))
 from shared.browser_runtime import get_cdp_url
+from shared.sellersprite_plugin_login import (
+    LOGIN_PROMPT, ensure_sellersprite_plugin_login_async, sellersprite_plugin_login_required_async,
+)
 from shared.amazon_access import (
     AmazonAccessRequired, ensure_amazon_access_async, goto_amazon_async, is_amazon_access_url, pending_amazon_access_page,
 )
@@ -92,11 +95,12 @@ async def capture(page, url, image, postal_code, on_capture=None):
         if page.url != url:
             await goto_amazon_async(page, url)
         await ensure_amazon_access_async(page, expected_url=url)
+        panel = page.locator(PANEL)
+        await panel.wait_for(state='visible', timeout=30000)
+        await ensure_sellersprite_plugin_login_async(page, PANEL, expected_url=url)
         location = await page.locator('#glow-ingress-line2').inner_text(timeout=5000)
         if postal_code not in location:
             raise RuntimeError(f'配送邮编不符：{location}')
-        panel = page.locator(PANEL)
-        await panel.wait_for(state='visible', timeout=30000)
         expand = panel.get_by_text('展开', exact=True)
         if await expand.count() and await expand.is_visible():
             await expand.click()
@@ -122,8 +126,16 @@ async def capture(page, url, image, postal_code, on_capture=None):
                 await page.wait_for_timeout(20000)
                 refreshed = False
             text = await panel.inner_text(timeout=5000)
-            if '需要登录' in text:
-                raise RuntimeError('卖家精灵插件未登录')
+            if LOGIN_PROMPT.search(text) or await sellersprite_plugin_login_required_async(page, PANEL):
+                await ensure_sellersprite_plugin_login_async(page, PANEL, expected_url=url)
+                await ensure_amazon_access_async(page, expected_url=url)
+                location = await page.locator('#glow-ingress-line2').inner_text(timeout=5000)
+                if postal_code not in location:
+                    raise AmazonAccessRequired('插件登录恢复后配送邮编不符，保留类目页')
+                await target.wait_for(state='visible', timeout=10000)
+                await target.evaluate('(e,w)=>{e.style.width=w+"px";e.style.maxWidth="none";window.dispatchEvent(new Event("resize"));}', CAPTURE_WIDTH)
+                await page.wait_for_timeout(20000)
+                text = await panel.inner_text(timeout=5000)
             sales = read_sales(text)
             # 明确缺失保留原样；其它画布、固定等待和三帧稳定检查仍须通过。
             chart_status = await overview_status(target)

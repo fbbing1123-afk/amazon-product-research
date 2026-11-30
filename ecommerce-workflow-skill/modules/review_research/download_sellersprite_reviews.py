@@ -27,6 +27,9 @@ from shared.browser_runtime import get_cdp_url
 from shared.amazon_access import (
     AmazonAccessRequired, ensure_amazon_access, goto_amazon, is_amazon_access_url, pending_amazon_access_page,
 )
+from shared.sellersprite_plugin_login import (
+    LOGIN_PROMPT, ensure_sellersprite_plugin_login, sellersprite_plugin_login_required,
+)
 
 class NeedsUserAction(RuntimeError):
     """需要保留页面，交给用户处理登录或真人验证。"""
@@ -195,11 +198,15 @@ def check_product(page, asin: str, postal_code='10001') -> None:
         matched = False
     if not matched:
         raise ValueError("页面跳转或 ASIN 不一致，请人工核对商品或登录/验证码页面")
+    panel = page.locator(PANEL)
+    panel.wait_for(state="visible", timeout=45_000)
+    try:
+        ensure_sellersprite_plugin_login(page, PANEL, expected_url=f'https://www.amazon.com/dp/{asin}')
+    except AmazonAccessRequired as error:
+        raise NeedsUserAction(str(error)) from error
     location = page.locator('#glow-ingress-line2').inner_text(timeout=10000)
     if postal_code not in location:
         raise NeedsUserAction(f'商品页配送邮编不符：{location}')
-    panel = page.locator(PANEL)
-    panel.wait_for(state="visible", timeout=45_000)
     found = re.search(r"ASIN\s*[:：]\s*([A-Z0-9]{10})\b", panel.inner_text(), re.I)
     if not found or found[1].upper() != asin:
         raise ValueError("卖家精灵插件 ASIN 与目标不一致")
@@ -346,7 +353,12 @@ def download_one(page, asin: str, destination: Path, timeout: float, postal_code
                 raise RuntimeError("浏览器已取消评论下载，未生成完整数据源")
             if page.is_closed():
                 raise RuntimeError("下载页面已关闭")
-            progress = re.search(r"下载中\s*\.{0,3}\s*\d+%", panel.inner_text(timeout=3000))
+            text = panel.inner_text(timeout=3000)
+            if LOGIN_PROMPT.search(text) or sellersprite_plugin_login_required(page, PANEL):
+                # 原导出已启动，恢复登录后只等待原下载，不再点击评论下载。
+                check_product(page, asin, postal_code)
+                text = panel.inner_text(timeout=3000)
+            progress = re.search(r"下载中\s*\.{0,3}\s*\d+%", text)
             if progress and progress[0] != last_progress:
                 last_progress = progress[0]
                 print(f"[{asin}] {last_progress}", flush=True)

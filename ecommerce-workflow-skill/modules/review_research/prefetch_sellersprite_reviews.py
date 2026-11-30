@@ -8,6 +8,9 @@ import time
 from shared.amazon_access import (
     AmazonAccessRequired, ensure_amazon_access_async, goto_amazon_async, is_amazon_access_url, pending_amazon_access_page,
 )
+from shared.sellersprite_plugin_login import (
+    LOGIN_PROMPT, ensure_sellersprite_plugin_login_async, sellersprite_plugin_login_required_async,
+)
 
 from review_research.download_sellersprite_reviews import (
     NamedDownload, NeedsUserAction, PANEL, asin_from_input, export_status, now_iso, read_export, write_json,
@@ -87,15 +90,18 @@ async def check_product(page, asin, postal_code, log=None):
         raise NeedsUserAction(str(error)) from error
     if asin_from_input(page.url) != asin:
         raise ValueError('商品页ASIN与当前下载目标不一致')
+    panel = page.locator(PANEL)
+    await panel.wait_for(state='visible', timeout=45000)
+    try:
+        await ensure_sellersprite_plugin_login_async(
+            page, PANEL, expected_url=f'https://www.amazon.com/dp/{asin}', log=log)
+    except AmazonAccessRequired as error:
+        await page.bring_to_front()
+        raise NeedsUserAction(str(error)) from error
     location = await page.locator('#glow-ingress-line2').inner_text(timeout=10000)
     if postal_code not in location:
         raise ValueError(f'配送邮编不符：{location}')
-    panel = page.locator(PANEL)
-    await panel.wait_for(state='visible', timeout=45000)
     text = await panel.inner_text(timeout=5000)
-    if '需要登录' in text:
-        await page.bring_to_front()
-        raise NeedsUserAction('请先登录当前商品页的卖家精灵插件后定点重试')
     found = re.search(r'ASIN\s*[:：]\s*([A-Z0-9]{10})\b', text, re.I)
     if not found or found[1].upper() != asin:
         raise ValueError('卖家精灵插件ASIN与当前下载目标不一致')
@@ -154,6 +160,9 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
             if collect_facts:
                 try:
                     facts = await collect_facts(page, asin)
+                except (AmazonAccessRequired, NeedsUserAction):
+                    # 同页取数遇登录恢复失败，也必须停止补开商品，不能只记为缺失字段。
+                    raise
                 except Exception as error:
                     facts = {'asin':asin,'status':'incomplete','error':str(error)}
                 if on_prepared:
@@ -174,8 +183,11 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
                 raise RuntimeError('商品页关闭或评论下载被取消')
             if time.monotonic() >= deadline:
                 raise TimeoutError(f'评论下载超过{timeout:g}秒，未重复点击')
+            text = ''
+            requires_login = False
             try:
                 text = await panel.inner_text(timeout=2000)
+                requires_login = bool(LOGIN_PROMPT.search(text)) or await sellersprite_plugin_login_required_async(page, PANEL)
                 progress = re.search(r'下载中\s*\.{0,3}\s*\d+%', text)
                 if progress and progress[0] != last_progress:
                     last_progress = progress[0]
@@ -184,6 +196,12 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
             except Exception:
                 # 后台页偶发DOM超时不能冒充下载失败，以浏览器下载事件为准。
                 pass
+            if requires_login:
+                # 登录恢复必须使用原UI锁；失败向外传递，不能被后台DOM容错吞掉。
+                async with ui_lock:
+                    panel = await check_product(page, asin, postal_code, log=log)
+                last_activity = time.monotonic()
+                log('review_plugin_login_resumed', asin=asin)
             if time.monotonic() - last_activity >= min(180, timeout):
                 raise TimeoutError(f'评论下载连续{min(180,timeout):g}秒无新进度，保留页面及已成功项')
             if time.monotonic() - last_heartbeat >= 20:

@@ -28,6 +28,7 @@ class SamePageTests(unittest.IsolatedAsyncioTestCase):
         candidates = self.source()
         candidates['price'] = []
         page = Mock(url='https://www.amazon.com/dp/B012345678',wait_for_timeout=AsyncMock())
+        page.evaluate = AsyncMock(return_value={'dialog':False, 'required':False})
         panel = Mock(inner_text=AsyncMock(return_value='ASIN: B012345678\n价格: $19.99\n'))
         page.locator.side_effect = lambda selector: panel if 'quick-view' in selector else Mock(count=AsyncMock(return_value=0))
         result = await collect_same_page(page,'B012345678',candidates)

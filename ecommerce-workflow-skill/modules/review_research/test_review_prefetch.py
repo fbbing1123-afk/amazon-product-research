@@ -14,6 +14,27 @@ from review_research.download_sellersprite_reviews import NeedsUserAction
 
 
 class RouterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_same_page_facts_login_failure_is_not_swallowed(self):
+        from shared.sellersprite_plugin_login import SellerspriteLoginRequired
+        with tempfile.TemporaryDirectory() as folder:
+            page = Mock(url='https://www.amazon.com/dp/B012345678', bring_to_front=AsyncMock(),
+                        is_closed=Mock(return_value=False), close=AsyncMock())
+            page.get_by_role.return_value = Mock(is_checked=AsyncMock(return_value=True))
+            page.get_by_text.return_value = Mock(wait_for=AsyncMock())
+            button = Mock(wait_for=AsyncMock(), count=AsyncMock(return_value=1), hover=AsyncMock(), click=AsyncMock())
+            panel = Mock(get_by_text=Mock(return_value=button))
+            tracker = Mock(state='completed')
+            router = Mock(register=AsyncMock(return_value=tracker))
+            blocked = asyncio.Event()
+            with patch('review_research.prefetch_sellersprite_reviews.check_product', AsyncMock(return_value=panel)):
+                result = await prefetch_one(Mock(pages=[]), router, 'B012345678', Path(folder), asyncio.Lock(),
+                                            asyncio.Event(), blocked, Mock(), page=page,
+                                            collect_facts=AsyncMock(side_effect=SellerspriteLoginRequired('账号已失效')))
+            self.assertEqual(result['status'], 'needs_user_action')
+            self.assertTrue(blocked.is_set())
+            page.close.assert_not_awaited()
+            button.click.assert_awaited_once()
+
     async def test_unfinished_export_failure_stops_new_product_opening(self):
         with tempfile.TemporaryDirectory() as folder:
             page = Mock(url='https://www.amazon.com/dp/B012345678', bring_to_front=AsyncMock(),

@@ -15,6 +15,9 @@ from competitor_analysis.collect_basic_facts import (
 from competitor_analysis.annotate_review_export import worksheet_part, children, element
 from competitor_analysis.populate_basics import competitor_asins
 from market_analysis.excel_market_report import find_source_sheet
+from shared.sellersprite_plugin_login import (
+    LOGIN_PROMPT, ensure_sellersprite_plugin_login_async, sellersprite_plugin_login_required_async,
+)
 
 
 def source_candidates(workbook, asins):
@@ -39,7 +42,12 @@ async def collect_same_page(page, asin, candidates):
         # 两次稳定读取，避免插件刚出现时返回占位值。
         previous = None
         for _ in range(20):
-            observation = parse_plugin_panel(await page.locator(PANEL).inner_text(timeout=3000), asin, page.url)
+            text = await page.locator(PANEL).inner_text(timeout=3000)
+            if LOGIN_PROMPT.search(text) or await sellersprite_plugin_login_required_async(page, PANEL):
+                await ensure_sellersprite_plugin_login_async(
+                    page, PANEL, expected_url=f'https://www.amazon.com/dp/{asin}')
+                text = await page.locator(PANEL).inner_text(timeout=3000)
+            observation = parse_plugin_panel(text, asin, page.url)
             signature = [observation['fields'][key]['value'] for key in needed if key != 'selling_points']
             if signature == previous and all(v is not None for v in signature):
                 break

@@ -26,6 +26,7 @@ MISSING = {"", "/", "-", "--", "n/a", "none", "null", "暂无", "无数据"}
 sys.path.insert(0, str((Path(__file__).resolve().parent / "..").resolve()))
 from shared.browser_runtime import get_cdp_url
 from shared.amazon_access import AmazonAccessRequired, ensure_amazon_access, goto_amazon, pending_amazon_access_page
+from shared.sellersprite_plugin_login import ensure_sellersprite_plugin_login
 
 def normalize_selling_points(value) -> str | None:
     """保留原始卖点内容，只清理空项和重复条目，不强行凑足或截断五条。"""
@@ -315,6 +316,12 @@ class PluginCollector:
                 if any(field in FIELDS for field in needed):
                     panel = page.locator(PANEL)
                     if panel.count() == 1 and panel.is_visible():
+                        login = ensure_sellersprite_plugin_login(page, PANEL, expected_url=target_url)
+                        if login['status'] == 'restored':
+                            deadline = time.monotonic() + self.timeout
+                            location = page.locator('#glow-ingress-line2').inner_text(timeout=5000)
+                            if self.postal_code not in location:
+                                raise AmazonAccessRequired('插件登录恢复后配送邮编不符，保留页面')
                         try:
                             plugin = parse_plugin_panel(panel.inner_text(timeout=3000), asin, page.url)
                             latest["fields"].update(plugin["fields"])
@@ -330,6 +337,9 @@ class PluginCollector:
                 if all(value is not None for value in signature) and signature == previous:
                     return latest
                 previous = signature
+            except AmazonAccessRequired:
+                self.access_paused = True
+                raise
             except ValueError as error:
                 last_error = str(error)
                 latest = None
