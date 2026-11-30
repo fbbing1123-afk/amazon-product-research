@@ -7,7 +7,7 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 
 ## 当前唯一执行流程
 
-本测试版采用截至2026-11-27本轮确认的最新步骤。用户不必选择版本。先读[使用指南](docs/使用指南.md)、[阶段执行顺序](docs/new_workflow_trial.md)，交付前读[验收规范](docs/delivery_checks.md)。只运行用户要求的范围；已有结果从检查点续跑。
+本项目采用当前最新版流程。用户不必选择版本。先读[使用指南](docs/使用指南.md)、[阶段执行顺序](docs/new_workflow_trial.md)，交付前读[验收规范](docs/delivery_checks.md)。只运行用户要求的范围；已有结果从检查点续跑。
 
 最新链路为：模板与数据源检查 → 关键词和类目布局 → 提前打开竞品页、同页取数并启动评论导出 → 导出等待期间截图和填数 → 本地集合链接及卖家精灵市场报告 → 本批评价分析 → 合并评价数据源 → 市场分析及总结回填 → 浮动检查点验收 → 全图嵌入单元格 → 最终验收。
 
@@ -25,13 +25,13 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 
 ## 第一次使用
 
-1. 在当前解压目录读取文件，不使用原作者电脑的绝对路径。工作目录为本Skill目录。先运行 `scripts/check_environment.ps1`，检查Python、Node.js及Chrome。
-2. 先检查本项目环境、`.workflow-state/runtime.json` 记录、当前激活环境和用户指定的已有环境；可用则复用。运行 `scripts/setup_first_run.ps1` 会跳过可用Python/Node依赖，缺项才安装到项目内。可传 `-Python`、`-NodeModules` 复用其它目录，不修改外部环境。准备后读取记录的Python路径，并将 `CODEX_NODE_MODULES` 设为记录的依赖目录。推荐Python 3.12、Node.js 22/24、Windows和Chrome。
+1. 在当前克隆或解压目录读取文件，不使用原作者电脑的绝对路径。工作目录为本Skill目录。未提供工作簿时，先运行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare_research_template.ps1 -AsJson`；将返回的 `template_path` 用可点击本地文件链接交给用户，并说明市场调研A3填关键词反查ASIN、竞品分析A1填对比ASIN、数据源从第2行填商品数据。原样复制母版、不覆盖已有副本，不等待依赖安装。默认保存到桌面“亚马逊产品调研模板”，也可传 `-OutputDir` 指定目录；用户可双击仓库根目录 `领取填写模板.cmd` 领取。详见[模板填写说明](docs/模板填写说明.md)。
+2. 运行 `scripts/check_environment.ps1`，检查Python、Node.js及Chrome。先检查本项目环境、`.workflow-state/runtime.json` 记录、当前激活环境和用户指定的已有环境；可用则复用。运行 `scripts/setup_first_run.ps1` 会先交付模板，再跳过可用Python/Node依赖，缺项才安装到项目内。可传 `-TemplateDir` 指定模板目录，传 `-Python`、`-NodeModules` 复用其它目录，不修改外部环境。准备后读取记录的Python路径，并将 `CODEX_NODE_MODULES` 设为记录的依赖目录。推荐Python 3.12、Node.js 22/24、Windows和Chrome。
 3. 使用 `scripts/open_sellersprite_login_browser.ps1 -Site US` 打开项目专用浏览器。优先复用同配置的现有浏览器；新启动优先9223，占用时自动尝试9224–9243，仍占用则由系统分配空闲端口。成功后将实际端口、CDP地址和配置目录保存到 `.workflow-state/sellersprite/browser-config.json`，后续脚本默认读取该记录，不能继续硬传9223。同机迁移优先复用本机记录的 `-ProfileDir`，不误开空白配置。
 4. 在这个浏览器内安装并登录**卖家精灵插件**，同时核验卖家精灵网页和Amazon登录、站点及配送邮编。网页和插件登录分开核验。插件掉线时先用[共享自动登录](docs/sellersprite_plugin_login.md)：切换“账号登录”，等待浏览器自动填入已保存的账号密码，只点一次“立即登录”，恢复后继续原任务。该操作已获用户授权，无需再次询问；不读取回传或记录凭据。首次没有保存凭据、验证码、密码错误或超时才请用户处理。脚本通过Playwright连接，不要求安装Codex浏览器操作扩展。
 5. 环境检查不等于账号、模板和真实业务已验收。已知确认页由[共享处理模块](docs/amazon_checkpoint.md)尝试恢复；失败、登录或其它验证保留页面及进度。不索要密码、Cookie或验证码。
 
-未提供工作簿时先准备环境；用户已提供已填工作簿并要求分析时，环境就绪后自动继续。需要AI具备本地读写、执行Python/PowerShell/Node及Playwright能力；差评还需要实际子智能体能力。
+未提供工作簿时先交付填写副本，再准备环境；母版数据源为空，领取成功不代表业务完成，需用户填好后继续。用户已提供已填工作簿并要求分析时，沿用该文件，环境就绪后自动继续，不要求重填。需要AI具备本地读写、执行Python/PowerShell/Node及Playwright能力；差评还需要实际子智能体能力。
 
 ## 输入、站点与输出
 

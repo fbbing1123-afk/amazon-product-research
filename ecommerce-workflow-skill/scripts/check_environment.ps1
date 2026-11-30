@@ -15,6 +15,7 @@ function Write-Check {
 Write-Host "亚马逊选品自动化｜当前测试版环境检查"
 Write-Host "技能目录：$SkillDir"
 $requiredFiles = @(
+  'scripts\prepare_research_template.ps1', 'assets\产品调研模板.xlsx',
   "SKILL.md", "agents\openai.yaml", "requirements.txt", "docs\delivery_checks.md",
   "scripts\build_amazon_collection_link.py", "scripts\run_review_prefetch.py",
   "scripts\open_sellersprite_login_browser.ps1", "scripts\browser_runtime.ps1",

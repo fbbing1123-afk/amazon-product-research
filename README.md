@@ -8,10 +8,11 @@
 
 ## 准备与填写
 
-- 完整解压后，在能读写本地文件和执行命令的AI工具中打开本目录，让AI读取 [SKILL.md](ecommerce-workflow-skill/SKILL.md)。
+- 从本仓库克隆，或通过GitHub的“Code → Download ZIP”完整下载解压。在能读写本地文件和执行命令的AI工具中打开本目录，让AI读取 [SKILL.md](ecommerce-workflow-skill/SKILL.md)。
+- 首次未提供工作簿时，AI会先把填写模板原样复制到桌面 `亚马逊产品调研模板/产品调研-待填写.xlsx`，并给出可点击的文件链接。也可双击根目录 [领取填写模板.cmd](领取填写模板.cmd)，无需先安装Python或Node。重复领取保留已有填写内容。
 - 先检查已有环境；可用的Python和Node依赖直接复用，缺项才安装在项目目录。推荐Windows、Python 3.12、Node.js 22/24、Chrome。
 - 项目浏览器自动选择空闲端口并保存，各阶段直接读取实际地址。在该浏览器安装卖家精灵插件，分别登录插件、卖家精灵网页和Amazon；脚本使用Playwright连接。
-- 复制 [产品调研模板](ecommerce-workflow-skill/assets/产品调研模板.xlsx) 作工作副本。按 [模板填写说明](ecommerce-workflow-skill/docs/模板填写说明.md) 填市场调研A3的关键词反查ASIN、竞品分析A1的对比ASIN，并填入自己的商品数据源。
+- 在领取的副本中，按 [模板填写说明](ecommerce-workflow-skill/docs/模板填写说明.md) 填市场调研A3的关键词反查ASIN、竞品分析A1的对比ASIN，并填入自己的商品数据源。[模板母版](ecommerce-workflow-skill/assets/产品调研模板.xlsx)随仓库提供，无需向作者另行索取；已有填好的工作簿可直接继续使用。
 
 ## 当前流程
 

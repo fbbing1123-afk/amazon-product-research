@@ -1,11 +1,14 @@
 ﻿param(
   [string]$Python = "",
   [string]$NodeModules = "",
-  [string]$PackageManager = ""
+  [string]$PackageManager = "",
+  [string]$TemplateDir = ""
 )
 $ErrorActionPreference = "Stop"
 $SkillDir = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 . (Join-Path $PSScriptRoot "runtime_environment.ps1")
+# 先把填写副本交给用户，即使这台电脑还缺Python或Node也能先拿到模板。
+& (Join-Path $PSScriptRoot 'prepare_research_template.ps1') -OutputDir $TemplateDir
 $StateDir = Join-Path $SkillDir ".workflow-state"
 $ChartRuntimeDir = Join-Path $SkillDir "modules\product_research\scripts\chart-runtime"
 function Invoke-Checked {

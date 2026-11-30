@@ -12,7 +12,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 
 REPO = Path(__file__).resolve().parents[1]
-ROOT_FILES = {"README.md", "AGENTS.md", "codex.md", "开始使用.txt", ".gitignore", ".gitattributes"}
+ROOT_FILES = {"README.md", "AGENTS.md", "codex.md", "开始使用.txt", "领取填写模板.cmd", ".gitignore", ".gitattributes"}
 SKILL = "ecommerce-workflow-skill/"
 TEMPLATE = SKILL + "assets/产品调研模板.xlsx"
 OMIT = {
@@ -23,10 +23,11 @@ OMIT = {
     SKILL + "resources/pain_phrase_groups.json": "旧评价语义缓存，不随测试包发送",
 }
 REQUIRED = {
-    "README.md", "开始使用.txt", "codex.md", TEMPLATE,
+    "README.md", "开始使用.txt", "领取填写模板.cmd", "codex.md", TEMPLATE,
     SKILL + "SKILL.md", SKILL + "docs/使用指南.md", SKILL + "docs/模板填写说明.md",
     SKILL + "docs/delivery_checks.md", SKILL + "scripts/runtime_environment.ps1",
     SKILL + "scripts/setup_first_run.ps1", SKILL + "scripts/check_environment.ps1",
+    SKILL + "scripts/prepare_research_template.ps1",
     SKILL + "scripts/open_sellersprite_login_browser.ps1", SKILL + "scripts/browser_runtime.ps1",
     SKILL + "modules/shared/browser_runtime.py", SKILL + "modules/shared/browser_runtime.mjs",
     SKILL + "modules/shared/amazon_access.py",
@@ -66,7 +67,7 @@ def check_file(name, data):
         raise ValueError(f"不能打包业务或敏感文件：{name}")
     if path.name.startswith(".env") or re.search(r"cookie|storage.state|seller_sprite_config", path.name, re.I):
         raise ValueError(f"不能打包本机账号配置：{name}")
-    if path.suffix in {".py", ".ps1", ".mjs", ".json", ".yaml", ".md", ".txt"}:
+    if path.suffix in {".py", ".ps1", ".cmd", ".mjs", ".json", ".yaml", ".md", ".txt"}:
         # 仅报告文件名，不将疑似凭据打印到终端。
         text = data.decode("utf-8-sig")
         if re.search(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9_-]{40,}", text):

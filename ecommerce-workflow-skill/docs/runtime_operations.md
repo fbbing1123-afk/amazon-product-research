@@ -4,7 +4,10 @@
 
 ## 初始化
 
+首次未提供工作簿时，先领取模板并将 `template_path` 以可点击链接交给用户，说明市场调研A3、竞品分析A1和数据源的填写内容。该步骤仅依赖Windows自带PowerShell，不等Python或Node就绪；重复运行不覆盖已有副本。已给填好的Excel时直接沿用，不要求重填。详见[模板填写说明](模板填写说明.md)。
+
 ```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\prepare_research_template.ps1 -AsJson
 powershell -ExecutionPolicy Bypass -File scripts\check_environment.ps1
 powershell -ExecutionPolicy Bypass -File scripts\setup_first_run.ps1
 powershell -ExecutionPolicy Bypass -File scripts\check_environment.ps1 -RequireInstalled
@@ -13,7 +16,7 @@ powershell -ExecutionPolicy Bypass -File scripts\open_sellersprite_login_browser
 
 已有Python但不在PATH时向检查/准备脚本传 `-Python "本机python.exe绝对路径"`；图表依赖可传 `-NodeModules "已有node_modules目录"`。脚本先检查依赖可导入性，可用即复用，不执行安装；缺项才在本项目 `.venv`、`chart-runtime/node_modules` 及 `.workflow-state` 下载缓存内补齐，不向外部解释器或全局Node安装。已有同机项目浏览器配置时向启动器传 `-ProfileDir "本机已有目录"`，不要拷贝其它人的配置。浏览器启动器提供US/DE/UK/CA/FR；本地集合链接另外支持12站，两者不等同。
 
-安装脚本只安装项目依赖，不自动安装系统Python、Node、Chrome或替用户登录。不会自动删除或重建已有环境。若缺软件，由AI明确指出缺项并完成适当的本机安装后继续。浏览器优先复用Chrome；自定义安装位置可设 `CHROME_EXECUTABLE`，离线图表同样复用它，不额外下载Chromium。
+安装脚本先交付模板，再准备项目依赖；可传 `-TemplateDir` 指定模板目录。不自动安装系统Python、Node、Chrome或替用户登录，不会自动删除或重建已有环境。若缺软件，由AI明确指出缺项并完成适当的本机安装后继续。浏览器优先复用Chrome；自定义安装位置可设 `CHROME_EXECUTABLE`，离线图表同样复用它，不额外下载Chromium。
 
 ## 浏览器端口自动选择
 
