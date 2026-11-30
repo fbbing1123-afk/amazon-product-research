@@ -25,4 +25,4 @@ Amazon已知确认页按[接入说明](ecommerce-workflow-skill/docs/amazon_chec
 
 同事测试包不带Git历史、账号状态、真实商品数据、截图、旧评价缓存或依赖目录；包含已确认的空数据源模板。包内 `PACKAGE-MANIFEST.json` 标明源提交及文件SHA256。
 
-桌面20261127-test1测试包固定对应7787304，GitHub main此前同步至30bf298。本次调度与强制验收在本地功能分支维护，按用户要求提交后不推送；桌面旧包及GitHub尚不包含这些新增功能。GitHub的“Code → Download ZIP”是源码快照，不含测试包生成器附加的PACKAGE-MANIFEST.json；独立测试包以包内清单为准。维护者打包方式见 [分发说明](ecommerce-workflow-skill/docs/distribution.md)。
+2026-11-30按用户授权，将db63f57的统一调度与评价/评论来源强制验收合入main并同步GitHub，当前主线包含上述功能及完整历史。桌面20261127-test1测试包仍固定对应7787304，本次未重打，不包含这些新增功能。GitHub的“Code → Download ZIP”是当前主线源码快照，不含测试包生成器附加的PACKAGE-MANIFEST.json；独立测试包以包内清单为准。维护者打包方式见 [分发说明](ecommerce-workflow-skill/docs/distribution.md)。
