@@ -102,6 +102,8 @@ async def execute(args):
             asset = {'asin':asin, 'status':'failed', 'error':str(error)}
         try:
             facts = await collect_same_page(page, asin, candidates[asin])
+        except AmazonAccessRequired:
+            raise
         except Exception as error:
             facts = {'asin':asin, 'status':'incomplete', 'error':str(error)}
         facts['main_image'] = asset
@@ -191,7 +193,7 @@ async def execute(args):
                                 log('category_failed', row=item['row'], error=str(error))
                             finally:
                                 # 只清理本轮创建的任务页，人工验证页保留，用户原有页面不自动关闭。
-                                if created and not keep_page and not page.is_closed():
+                                if created and result.get('status') == 'ok' and not keep_page and not page.is_closed():
                                     await page.close()
                             manifest['screenshots'][item['url']] = result
                             checkpoint()

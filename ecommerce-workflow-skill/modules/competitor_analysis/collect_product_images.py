@@ -24,6 +24,7 @@ IMAGE_HOSTS = {'m.media-amazon.com', 'images-na.ssl-images-amazon.com',
 
 sys.path.insert(0, str((Path(__file__).resolve().parent / "..").resolve()))
 from shared.browser_runtime import get_cdp_url
+from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_page_async
 from shared.amazon_access import (
     AmazonAccessRequired, ensure_amazon_access_async, goto_amazon_async, is_amazon_access_url, pending_amazon_access_page,
 )
@@ -183,18 +184,19 @@ async def collect_batch(asins, output_dir, endpoint, postal_code='10001'):
             page = next((p for p in context.pages if re.search(r'/(?:dp|gp/product)/'+asin+r'(?:[/?]|$)', p.url)), None)
             created = page is None
             if created:
-                page = await context.new_page()
+                page = track_task_page(await context.new_page(), '竞品高清主图')
             try:
                 if created:
                     await goto_amazon_async(page, f'https://www.amazon.com/dp/{asin}')
                 result = await collect_main_image(page, asin, directory, postal_code=postal_code)
-                if created:
-                    await page.close()
             except Exception as error:
                 result = {'asin':asin, 'status':'needs_user_action' if isinstance(error, AmazonAccessRequired) else 'failed',
                           'error':str(error), 'page_url':page.url}
             manifest['products'][asin] = result
             write_json(directory/'images.json', manifest)
+            if result['status'] == 'ok':
+                complete_task_page(page)
+                await close_completed_task_page_async(page)
             print(json.dumps(result, ensure_ascii=False), flush=True)
             if result['status'] == 'needs_user_action':
                 break

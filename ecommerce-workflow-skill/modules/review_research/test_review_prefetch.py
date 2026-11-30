@@ -14,6 +14,24 @@ from review_research.download_sellersprite_reviews import NeedsUserAction
 
 
 class RouterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_completed_download_keeps_page_when_same_page_evidence_is_incomplete(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = Mock(url='https://www.amazon.com/dp/B012345678', bring_to_front=AsyncMock(),
+                        is_closed=Mock(return_value=False), close=AsyncMock())
+            page.get_by_role.return_value = Mock(is_checked=AsyncMock(return_value=True))
+            page.get_by_text.return_value = Mock(wait_for=AsyncMock())
+            button = Mock(wait_for=AsyncMock(), count=AsyncMock(return_value=1), hover=AsyncMock(), click=AsyncMock())
+            panel = Mock(get_by_text=Mock(return_value=button))
+            tracker = Mock(state='completed', completed_path=Mock(return_value=Path(folder)/'source.xlsx'))
+            with patch('review_research.prefetch_sellersprite_reviews.check_product', AsyncMock(return_value=panel)), patch(
+                    'review_research.prefetch_sellersprite_reviews.save_export', AsyncMock(return_value={'status':'downloaded','review_count':1})):
+                result = await prefetch_one(Mock(pages=[]), Mock(register=AsyncMock(return_value=tracker)),
+                                            'B012345678', Path(folder), asyncio.Lock(), asyncio.Event(), asyncio.Event(),
+                                            Mock(), page=page, page_owned=True,
+                                            collect_facts=AsyncMock(return_value={'status':'incomplete'}))
+            self.assertEqual(result['status'], 'downloaded')
+            page.close.assert_not_awaited()
+
     async def test_same_page_facts_login_failure_is_not_swallowed(self):
         from shared.sellersprite_plugin_login import SellerspriteLoginRequired
         with tempfile.TemporaryDirectory() as folder:
@@ -29,7 +47,8 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
             with patch('review_research.prefetch_sellersprite_reviews.check_product', AsyncMock(return_value=panel)):
                 result = await prefetch_one(Mock(pages=[]), router, 'B012345678', Path(folder), asyncio.Lock(),
                                             asyncio.Event(), blocked, Mock(), page=page,
-                                            collect_facts=AsyncMock(side_effect=SellerspriteLoginRequired('账号已失效')))
+                                            collect_facts=AsyncMock(side_effect=SellerspriteLoginRequired('账号已失效')),
+                                            page_owned=True)
             self.assertEqual(result['status'], 'needs_user_action')
             self.assertTrue(blocked.is_set())
             page.close.assert_not_awaited()
@@ -58,11 +77,11 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
             page.close.assert_not_awaited()
 
     async def test_page_closes_only_after_file_validation_succeeds(self):
-        for fail in (False,True):
-            with self.subTest(fail=fail),tempfile.TemporaryDirectory() as folder:
+        for fail, owned in ((False,False),(False,True),(True,False),(True,True)):
+            with self.subTest(fail=fail, owned=owned),tempfile.TemporaryDirectory() as folder:
                 order=[]
                 page=Mock(url='https://www.amazon.com/dp/B012345678',bring_to_front=AsyncMock(),
-                          is_closed=Mock(return_value=False),close=AsyncMock(side_effect=lambda:order.append('close')))
+                          is_closed=Mock(return_value=False),close=AsyncMock(side_effect=lambda **kwargs:order.append('close')))
                 page.get_by_role.return_value=Mock(is_checked=AsyncMock(return_value=True))
                 page.get_by_text.return_value=Mock(wait_for=AsyncMock())
                 button=Mock(wait_for=AsyncMock(),count=AsyncMock(return_value=1),hover=AsyncMock(),click=AsyncMock())
@@ -77,8 +96,8 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
                 with patch('review_research.prefetch_sellersprite_reviews.check_product',AsyncMock(return_value=panel)),patch(
                         'review_research.prefetch_sellersprite_reviews.save_export',side_effect=save):
                     result=await prefetch_one(Mock(pages=[]),router,'B012345678',Path(folder),asyncio.Lock(),
-                                              asyncio.Event(),asyncio.Event(),Mock(),page=page)
-                self.assertEqual(order,['validate'] if fail else ['validate','close'])
+                                              asyncio.Event(),asyncio.Event(),Mock(),page=page,page_owned=owned)
+                self.assertEqual(order,['validate','close'] if owned and not fail else ['validate'])
                 self.assertEqual(result['status'],'failed' if fail else 'downloaded')
 
     async def test_pending_export_keeps_destination_and_is_not_canceled(self):

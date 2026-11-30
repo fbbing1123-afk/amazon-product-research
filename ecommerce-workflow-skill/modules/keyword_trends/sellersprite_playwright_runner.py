@@ -19,6 +19,7 @@ if str(WORKFLOW_MODULES_DIR) not in sys.path:
     sys.path.insert(0, str(WORKFLOW_MODULES_DIR))
 
 from shared.browser_runtime import get_browser_port
+from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_pages
 from shared.amazon_access import (
     AmazonAccessRequired, ensure_amazon_access, goto_amazon, is_amazon_access_url, pending_amazon_access_page,
 )
@@ -106,14 +107,18 @@ def connect_cdp(playwright, port: int, storage_state: Path | None = None):
             for candidate in context.pages
             if "sellersprite.com" in (candidate.url or "") and sellersprite_ready(candidate)
         ),
-        context.pages[0] if context.pages else context.new_page(),
+        None,
     )
+    if page is None:
+        # 不导航用户随手打开的第一页；没有可复用工具页时建立本次专用页。
+        page = track_task_page(context.new_page(), '关键词趋势取数')
     return browser, context, page
 
 
 def disconnect_browser(browser) -> None:
-    """远程 CDP 连接由 sync_playwright 上下文释放，不能关闭项目浏览器。"""
+    """收尾已登记且成果已保存的任务页，CDP上下文只负责断开连接。"""
     _ = browser
+    close_completed_task_pages()
 
 
 def sleep(page, ms: int) -> None:
@@ -221,31 +226,8 @@ def safe_auto_handle_page_issue(page) -> dict[str, str]:
 
 
 def cleanup_browser_tabs(project_dir: Path, port: int = get_browser_port(), keep_sellersprite_keyword_pages: int = 1, close_amazon_tabs: bool = True) -> int:
-    sync_playwright = require_sync_playwright()
-    closed_count = 0
-    with sync_playwright() as p:
-        browser, context, _page = connect_cdp(p, port)
-        try:
-            sellersprite_kept = 0
-            for tab in list(context.pages):
-                url = (tab.url or "").strip().lower()
-                should_close = False
-                if not url or url == "about:blank" or url.startswith("chrome://new-tab") or url.startswith("chrome://welcome") or "google.com/chrome" in url:
-                    should_close = True
-                elif "sellersprite.com/v3/keyword-miner" in url:
-                    sellersprite_kept += 1
-                    should_close = sellersprite_kept > keep_sellersprite_keyword_pages
-                elif close_amazon_tabs and url_belongs_to_amazon(url, amazon_domains()):
-                    should_close = True
-                if should_close and len(context.pages) - closed_count > 1:
-                    try:
-                        tab.close(run_before_unload=False)
-                        closed_count += 1
-                    except Exception:
-                        pass
-            return closed_count
-        finally:
-            disconnect_browser(browser)
+    """兼容旧调用参数，但仅清理明确登记且完成的任务页，不按域名批量关闭。"""
+    return close_completed_task_pages()
 
 
 def save_storage_state(context, state_file: Path) -> None:
@@ -482,6 +464,7 @@ def ensure_sellersprite_login(project_dir: Path, port: int = get_browser_port(),
             if is_logged_in(page):
                 print("登录状态有效，无需重新登录。")
                 save_storage_state(context, state_file)
+                complete_task_page(page)
                 return True
 
             print("=" * 50)
@@ -500,6 +483,7 @@ def ensure_sellersprite_login(project_dir: Path, port: int = get_browser_port(),
                 print("仍未检测到有效登录状态。")
                 return False
             save_storage_state(context, state_file)
+            complete_task_page(page)
             print(f"登录状态已保存到 {state_file}")
             return True
         finally:
@@ -2005,10 +1989,13 @@ def run_sellersprite_workflow(
             payload["halted"] = halted
             payload["haltReason"] = halt_reason
             payload["successCount"] = sum(1 for item in payload["results"] if item.get("status") == "success")
+            data_output.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            if (not halted and payload['successCount'] == len(jobs)
+                    and all(item.get('amazonResultStatus') not in ('failed', 'blocked') for item in payload['results'])):
+                complete_task_page(page)
         finally:
             disconnect_browser(browser)
 
-    data_output.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return BrowserRunResult(returncode=1 if payload["halted"] else 0, stdout="\n".join(logs), stderr="", command=["python-playwright"])
 
 
@@ -2064,5 +2051,7 @@ def retry_failed_amazon_results(
             if attempted:
                 payload["results"] = results
                 data_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            if fixed == len(failed):
+                complete_task_page(page)
             disconnect_browser(browser)
     return fixed

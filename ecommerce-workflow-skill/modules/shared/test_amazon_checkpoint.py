@@ -510,7 +510,8 @@ class BrowserTests(unittest.TestCase):
                         'review_research.prefetch_sellersprite_reviews.save_export',
                         AsyncMock(return_value={'status':'downloaded','review_count':3})) as save:
                     result = await prefetch_one(context, router, 'B012345678', Path(folder), asyncio.Lock(),
-                                                asyncio.Event(), asyncio.Event(), log, page=page, collect_facts=collect)
+                                                asyncio.Event(), asyncio.Event(), log, page=page, collect_facts=collect,
+                                                page_owned=True)
                 self.assertEqual(result['status'], 'downloaded', result)
                 self.assertEqual(events.count('review_started'), 1)
                 self.assertEqual(exports,['clicked'])

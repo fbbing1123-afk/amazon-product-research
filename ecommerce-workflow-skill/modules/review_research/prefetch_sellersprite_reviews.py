@@ -5,6 +5,7 @@ import asyncio
 from pathlib import Path
 import re
 import time
+from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_page_async
 from shared.amazon_access import (
     AmazonAccessRequired, ensure_amazon_access_async, goto_amazon_async, is_amazon_access_url, pending_amazon_access_page,
 )
@@ -122,8 +123,9 @@ async def save_export(path, asin, run_dir, seconds):
 
 
 async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, blocked_event,
-                       log, timeout=600, postal_code='10001', page=None, collect_facts=None, on_prepared=None):
-    tracker, complete, prepared = None, False, False
+                       log, timeout=600, postal_code='10001', page=None, collect_facts=None, on_prepared=None,
+                       page_owned=False):
+    tracker, complete, prepared, evidence_complete = None, False, False, True
     try:
         async with ui_lock:
             if blocked_event.is_set():
@@ -133,9 +135,11 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
                 await pending_page.bring_to_front()
                 await ensure_amazon_access_async(pending_page, log=log)
             if page is None:
-                page = await context.new_page()
+                page = track_task_page(await context.new_page(), '竞品评论预取')
                 await goto_amazon_async(page, f'https://www.amazon.com/dp/{asin}', log=log)
                 log('product_opened', asin=asin)
+            elif page_owned:
+                track_task_page(page, '竞品评论预取')
             # 插件首次注入需要前台页，启动完成后才允许转为后台下载。
             await page.bring_to_front()
             panel = await check_product(page, asin, postal_code, log=log)
@@ -165,6 +169,8 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
                     raise
                 except Exception as error:
                     facts = {'asin':asin,'status':'incomplete','error':str(error)}
+                evidence_complete = (facts.get('status', 'complete') == 'complete'
+                                     and facts.get('main_image', {}).get('status', 'ok') == 'ok')
                 if on_prepared:
                     on_prepared(asin, facts)
                     prepared = True
@@ -236,5 +242,8 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
         if on_prepared and not prepared:
             on_prepared(asin, {'asin':asin,'status':'incomplete','error':'商品取数或导出尚未启动成功'})
         # 只在文件保存、归属与内容校验成功后关闭；未完成和出错页面保留给用户。
-        if complete and page is not None and not page.is_closed():
-            await page.close()
+        if complete and evidence_complete and page is not None and not page.is_closed():
+            complete_task_page(page)
+            await close_completed_task_page_async(page)
+        elif complete and not evidence_complete:
+            log('task_page_retained', asin=asin, reason='同页取证尚未完成')

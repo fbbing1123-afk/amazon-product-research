@@ -220,7 +220,7 @@ class AsyncPluginLoginTests(unittest.IsolatedAsyncioTestCase):
                 'review_research.prefetch_sellersprite_reviews.save_export',
                 AsyncMock(return_value={'status':'downloaded','review_count':1})):
             result = await prefetch_one(self.context, router, 'B012345678', Path(folder), asyncio.Lock(),
-                                        asyncio.Event(), asyncio.Event(), log, timeout=15, page=self.page)
+                                        asyncio.Event(), asyncio.Event(), log, timeout=15, page=self.page, page_owned=True)
         self.assertEqual(result['status'], 'downloaded', result)
         self.assertTrue(self.page.is_closed())
         self.assertEqual(completed, [{'exports':1, 'submits':1, 'wrong':0}])

@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
+from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import MergedCell
@@ -26,6 +27,7 @@ if str(MODULES_DIR) not in sys.path:
     sys.path.insert(0, str(MODULES_DIR))
 
 from shared.browser_runtime import get_cdp_url
+from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_page
 from shared.worksheet_rows import insert_rows_preserving_merges
 from shared.marketplaces import ensure_sellersprite_site, get_marketplace, normalize_site_code
 
@@ -555,7 +557,7 @@ def run_browser_flow(config: dict[str, Any], info: TemplateInfo) -> Path:
                 continue
         using_existing_logged_page = page is not None
         if page is None:
-            page = context.new_page()
+            page = track_task_page(context.new_page(), '关键词反查导出')
         storage_state = normalize_text(config.get("storage_state"))
         if not using_existing_logged_page:
             restore_storage_state(context, page, Path(storage_state).expanduser() if storage_state else None)
@@ -612,7 +614,13 @@ def run_browser_flow(config: dict[str, Any], info: TemplateInfo) -> Path:
                 context.storage_state(path=str(Path(storage_state).expanduser()))
             except Exception:
                 pass
-        # 远程 CDP 浏览器由 sync_playwright 上下文断开客户端连接，不能调用 close() 关闭项目浏览器。
+        # 先确认实际Excel完整落盘，再清理本次新建任务页；复用的原有页不关闭。
+        with ZipFile(downloaded) as archive:
+            if archive.testzip() or 'xl/workbook.xml' not in archive.namelist():
+                raise ValueError('关键词导出文件未通过Excel完整性检查，保留任务页')
+        complete_task_page(page)
+        close_completed_task_page(page)
+        # CDP仅断开客户端连接，不关闭项目浏览器。
         return downloaded
 
 

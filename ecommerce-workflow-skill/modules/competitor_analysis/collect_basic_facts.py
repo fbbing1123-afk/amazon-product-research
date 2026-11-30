@@ -258,7 +258,7 @@ class PluginCollector:
 
     def __exit__(self, *args):
         try:
-            if self.page is not None and not self.access_paused:
+            if self.page is not None and not self.access_paused and not (args and args[0]):
                 self.page.close()
         finally:
             if self.runtime is not None:

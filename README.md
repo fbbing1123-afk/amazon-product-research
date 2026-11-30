@@ -4,6 +4,8 @@
 
 卖家精灵插件掉线时，评论下载、竞品取数及类目截图会尝试使用浏览器已保存并自动填好的账号密码重新登录，恢复后继续原阶段。验证码、密码错误或恢复超时会保留进度并提示处理，详见[插件自动登录](ecommerce-workflow-skill/docs/sellersprite_plugin_login.md)。
 
+任务页面按[标签管理](ecommerce-workflow-skill/docs/browser_tab_management.md)收尾：本次新建的关键词、商品、截图及报告页在成果保存校验后及时关闭，AI临时补采也遵守；用户原有页和未完成任务页保留。
+
 ## 准备与填写
 
 - 完整解压后，在能读写本地文件和执行命令的AI工具中打开本目录，让AI读取 [SKILL.md](ecommerce-workflow-skill/SKILL.md)。

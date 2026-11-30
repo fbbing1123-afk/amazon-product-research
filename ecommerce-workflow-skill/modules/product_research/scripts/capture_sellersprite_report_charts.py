@@ -14,6 +14,7 @@ from playwright.async_api import async_playwright
 
 sys.path.insert(0, str((Path(__file__).resolve().parent / "../..").resolve()))
 from shared.browser_runtime import get_cdp_url
+from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_page_async
 
 async def capture(args):
     parsed = urlparse(args.report_url)
@@ -26,7 +27,7 @@ async def capture(args):
         context = browser.contexts[0]
         page = next((p for p in context.pages if p.url == args.report_url), None)
         if page is None:
-            page = await context.new_page()
+            page = track_task_page(await context.new_page(), '市场报告三图')
             await page.goto(args.report_url, wait_until='domcontentloaded', timeout=45000)
         session = await context.new_cdp_session(page)
         try:
@@ -63,6 +64,9 @@ async def capture(args):
                 (args.output_dir/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding='utf-8')
         finally:
             await session.detach()
+        # 三图及逐项清单均已保存，才关闭本次新建的报告页；失败页和原有页保留。
+        complete_task_page(page)
+        await close_completed_task_page_async(page)
     return manifest
 
 

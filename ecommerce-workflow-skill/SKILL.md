@@ -49,6 +49,7 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 | 阶段衔接、监控和续跑 | [执行顺序](docs/new_workflow_trial.md)、[运行说明](docs/runtime_operations.md) |
 | Amazon已知确认页 | [确认页接入](docs/amazon_checkpoint.md)；同步/异步业务内处理，恢复后核验原目标 |
 | 卖家精灵插件掉线 | [自动登录](docs/sellersprite_plugin_login.md)；同步/异步共用恢复，使用已填凭据，已有导出不重复点击 |
+| 任务标签及时关闭 | [标签管理](docs/browser_tab_management.md)；登记新建页，成果保存校验后关闭，用户原有页及未完成页保留 |
 | 关键词趋势和竞价 | [趋势规则](docs/keyword_trend_seasonality_rules.md)；`run_workflow.py --steps keyword_research` |
 | 类目布局、数量占比和截图 | [类目规则](docs/market_research_category_section_rules.md)；`fill_custom_template.py`、`capture_sellersprite_categories.py` |
 | 整体指标和六张本地图 | `modules/product_research/scripts/populate_market_summary.py`、`chart-runtime/render_section3_echarts.mjs` |
@@ -80,6 +81,8 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 - 合并全部下载评论回主报告唯一“评价数据源”页，最左列“分析商品 ASIN”标记目标商品。原ASIN空白或其它变体原样保留；末尾仅加“优点归纳、差评原因、分析说明”三列。未入选留空，源表不写百分比、分析编号、入选标记或未入选原因。
 
 ## 监控、验收与分发
+
+按[标签管理](docs/browser_tab_management.md)区分本次新建与复用页。正式模块及AI临时补采都要在数据、图片、评论落盘校验且后续取证完成后关闭本批新建页；关键词导出、市场报告页也必须收尾。用户原有页、失败/登录/验证和未完成下载保留，不按域名清理未知历史页，不用关闭浏览器代替关闭任务标签。
 
 持续监控命令到结束，约30秒报告实际阶段进展；连续60秒无进展即诊断，失败定点续跑。单次CDP连接最多20秒，最多恢复同一配置重连一次。只断开Playwright连接，不关闭用户浏览器。已知确认页每页最多15秒、两次提交；确认通过却跳到其它普通页面时，在原标签重进明确的原目标一次，再核验目标、邮编及插件。重进后仍失败或遇其它验证保留现场，不循环重开，不重复启动评论导出。
 

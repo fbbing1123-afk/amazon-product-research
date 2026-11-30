@@ -108,6 +108,7 @@ def main(argv=None) -> int:
                 page.screenshot(path=str(args.cache.parent / f"{args.ppc_bid_mode}-ppc-{index:02d}.png"))
                 print(f"[{index}/{len(items)}] {item.keyword}：{result['period']}，竞价 {result['bid'] if result['bid'] is not None else '/'}", flush=True)
                 runner.close_drawer_if_open(page)
+            runner.complete_task_page(page)
         finally:
             runner.disconnect_browser(browser)
     result = update_keyword_rows(
