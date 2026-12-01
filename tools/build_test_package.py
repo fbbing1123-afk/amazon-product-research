@@ -34,6 +34,7 @@ REQUIRED = {
     SKILL + "modules/shared/sellersprite_plugin_login.py", SKILL + "docs/sellersprite_plugin_login.md",
     SKILL + "modules/shared/browser_tabs.py", SKILL + "docs/browser_tab_management.md",
     SKILL + "modules/shared/keyword_recovery.py", SKILL + "docs/keyword_recovery.md",
+    SKILL + "docs/ai_recovery.md",
     SKILL + "modules/keyword_trends/sellersprite_playwright_runner.py",
     SKILL + "modules/keyword_trends/excel-sellersprite-trends.py",
     SKILL + "modules/shared/amazon_checkpoint.py", SKILL + "docs/amazon_checkpoint.md",

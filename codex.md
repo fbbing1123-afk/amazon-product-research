@@ -2,6 +2,8 @@
 
 本项目统一执行当前最新版，入口为 [SKILL.md](ecommerce-workflow-skill/SKILL.md)，阶段顺序为 [当前工作流](ecommerce-workflow-skill/docs/new_workflow_trial.md)，完整交付要求集中在 [验收规范](ecommerce-workflow-skill/docs/delivery_checks.md)。本文件及Skill不要求新旧版本选择；历史实现仅保留在Git记录和必要底层依赖中。
 
+脚本失败或暂停后，当前Codex继续按[AI自主恢复](ecommerce-workflow-skill/docs/ai_recovery.md)读取日志、检查页面和文件、选择其它有效方法、定点重试或修复，再接回流程；脚本无自动重试分支不代表必须求助用户。waiting_ai/返回2继续执行，返回1先诊断；--retry、恢复recipe和accept由Codex按证据自行决定。不让用户替AI处理普通控件、刷新或查文件；实在无法解决、真实需要本人登录/验证/权限或缺必需输入时才说明具体请求。
+
 完整运行先使用[统一调度](ecommerce-workflow-skill/docs/research_orchestration.md) `scripts/run_research.py start`。按返回的next-task继续AI任务并用run/accept回传产物，不能把waiting_ai或返回2当完成。单模块入口保留；已完成成果导入验收，不重跑成功业务。完整final强制检查每款评价及全部评论来源，需要本批全部analyses文件；旧allow-evaluation参数不能绕过。源表、原评论及检查点指纹变化会拒绝续跑。
 
 首次未提供工作簿时，先运行 `ecommerce-workflow-skill/scripts/prepare_research_template.ps1 -AsJson`，把返回的 `template_path` 用可点击文件链接交付，并说明市场调研A3、竞品分析A1和数据源的填写内容；无需等Python/Node安装，不覆盖已有副本。用户交付已填写文件并要求分析即自动执行，不要求重新填写空模板，不停在输入检查等待“确认开始”。站点优先用户指定，再依次识别商品源、竞品链接，无证据才默认US；邮编自动使用站点配置。正常空值不做逐格审计、不要求补齐；页名前后空白及前缀差异由读取逻辑兼容，不改原文件。

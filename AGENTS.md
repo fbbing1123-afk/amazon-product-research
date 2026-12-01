@@ -2,6 +2,8 @@
 
 ## 当前流程
 
+当前Codex对完成用户目标负责。脚本退出、超时、报错、达到重试上限或返回待办，先按[AI自主恢复](ecommerce-workflow-skill/docs/ai_recovery.md)查看真实日志、页面和文件，自行选择工具、换方法、定点补跑并接续流程，不直接结束对话或把普通问题交给用户。无需将每种故障都预写进脚本；恢复不了且实际需要用户本人输入、验证、权限或缺失输入时才请求具体帮助。--retry及accept等恢复操作由Codex根据证据执行，不要求用户先确认是否继续。
+
 首次使用而未提供工作簿时，先运行 `ecommerce-workflow-skill/scripts/prepare_research_template.ps1 -AsJson`，将返回的 `template_path` 以可点击文件链接交给用户，并说明市场调研A3、竞品分析A1和数据源三处填写内容。不等Python/Node安装，不要求用户向作者另索模板；已有填写副本不得覆盖。用户已提供填好工作簿时直接继续该输入，不因自动生成空模板而要求重复填写。
 
 用户确认同事测试包只使用本次最新流程，不提供新旧版本选择。先读 `README.md`、`codex.md`、`ecommerce-workflow-skill/SKILL.md` 和对应当前模块文档；按用户指定范围运行，不擅自重跑已有成果。

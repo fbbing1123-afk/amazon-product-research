@@ -236,13 +236,14 @@ class Workflow:
         task = {'run_id': self.state['run_id'], 'stage': stage, 'status': self.state['stages'][stage]['status'],
                 'reason': reason, 'workbook': self.state['current_workbook'], 'context': self.state['context'],
                 'documentation': str(ROOT / DOCS[stage]), 'sources': self.state.get('sources', []),
+                'recovery_documentation': str(ROOT / 'docs/ai_recovery.md'),
                 'keyword_gaps': self.state.get('keyword_gaps', {}),
                 'completion': 'AI继续执行本阶段独立入口，再用 run --recipe 记录命令；已有成果可用 accept --result 导入并验收。',
                 'result_fields': {'workbook': '本阶段检查点绝对路径',
                                   'analyses': '评价阶段必须提供本批全部分析JSON路径列表',
                                   'manifests': '下载阶段提供现有下载manifest.json路径列表',
                                   'keyword_status': '关键词阶段可提供绑定工作簿指纹的本批逐词状态文件'},
-                'notes': '保留成功结果；下载失败后先核对未完成导出和已落盘文件，定点恢复，不自动重复点击。'}
+                'notes': '当前Codex先自行诊断日志、页面和文件，选择有效方法恢复并接续，不因脚本退出直接向用户求助。保留成功结果；下载先核对原导出和已落盘文件，未完成时不重复点击。确实无法解决或需要本人操作才反馈。'}
         write_json(self.directory / 'next-task.json', task)
         return task
 
