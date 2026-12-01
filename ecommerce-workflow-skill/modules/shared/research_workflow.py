@@ -20,6 +20,7 @@ from shared import quality_gates as gates
 from shared.asin_collection_links import infer_workbook_site, source_sheet
 from shared.marketplaces import get_marketplace
 from shared.review_completion import load_analyses
+from shared.keyword_recovery import status_path, read_gaps
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -235,10 +236,12 @@ class Workflow:
         task = {'run_id': self.state['run_id'], 'stage': stage, 'status': self.state['stages'][stage]['status'],
                 'reason': reason, 'workbook': self.state['current_workbook'], 'context': self.state['context'],
                 'documentation': str(ROOT / DOCS[stage]), 'sources': self.state.get('sources', []),
+                'keyword_gaps': self.state.get('keyword_gaps', {}),
                 'completion': 'AI继续执行本阶段独立入口，再用 run --recipe 记录命令；已有成果可用 accept --result 导入并验收。',
                 'result_fields': {'workbook': '本阶段检查点绝对路径',
                                   'analyses': '评价阶段必须提供本批全部分析JSON路径列表',
-                                  'manifests': '下载阶段提供现有下载manifest.json路径列表'},
+                                  'manifests': '下载阶段提供现有下载manifest.json路径列表',
+                                  'keyword_status': '关键词阶段可提供绑定工作簿指纹的本批逐词状态文件'},
                 'notes': '保留成功结果；下载失败后先核对未完成导出和已落盘文件，定点恢复，不自动重复点击。'}
         write_json(self.directory / 'next-task.json', task)
         return task
@@ -252,7 +255,14 @@ class Workflow:
         files = {str(path): sha(path)}
         extra = {}
         if stage == 'keyword_research':
-            gates.validate_keyword_research(path)
+            extra['keyword_gaps'] = {}
+            status_file = self.path(result['keyword_status']) if result.get('keyword_status') else None
+            gates.validate_keyword_research(path, keyword_status=status_file)
+            if status_file:
+                files[str(status_file)] = sha(status_file)
+                extra['keyword_gaps'] = {key: sorted(value) for key, value in read_gaps(path, status_file).items()}
+                if extra['keyword_gaps']:
+                    self.event('keyword_gaps_recorded', keywords=list(extra['keyword_gaps']), status_file=str(status_file))
         elif stage == 'category_layout':
             gates.validate_category_layout(path)
         elif stage == 'review_download':
@@ -375,7 +385,8 @@ class Workflow:
                     '--python', python, '--output-dir', str(attempt / 'cache'), '--final-output', str(output),
                     '--steps', 'keyword_research', '--site', self.state['context']['site'],
                     '--amazon-postal-code', self.state['postal_code'], '--keyword-ppc-bid-mode', 'latest-week',
-                    '--keyword-trends-use-existing-browser']}], 'workbook': str(output)}
+                    '--keyword-trends-use-existing-browser']}], 'workbook': str(output),
+                    'keyword_status': str(status_path(output))}
         if stage == 'review_download':
             if self.state['stages'][stage]['attempts']:
                 return None
@@ -493,6 +504,8 @@ class Workflow:
             self.state['stages'][name] = {'status': 'pending', 'attempts': item['attempts']}
         previous = self.state['stages'][stages[index-1]] if index else None
         self.state['current_workbook'] = previous['workbook'] if previous and previous['status'] == 'succeeded' else self.state['snapshot']
+        if 'keyword_research' in stages[index:]:
+            self.state.pop('keyword_gaps', None)
         if 'review_download' in stages[index:]:
             self.state.pop('sources', None)
         if 'review_analysis' in stages[index:]:

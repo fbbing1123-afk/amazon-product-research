@@ -23,6 +23,8 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 
 仅在缺少实际必需输入且无法自动取得、登录/权限受阻或真人验证时请求必要帮助。完成一项检查后继续下一项工作，不把正常空白当作阻塞。
 
+普通界面错误先由脚本或当前AI诊断并使用现有入口恢复，不在首次失败后向用户求助。关键词按[恢复规则](docs/keyword_recovery.md)刷新原页、重查一次；仍失败记录并继续下一词，默认连续3词失败才暂停，完整成功清零。中间关键词阶段允许本批已记录的普通缺项继续后续任务，最后定点补采并严格验收；仍无法补齐时说明实际成果和缺项，不把失败写成无数据或成功。登录、验证和权限恢复仍沿用已有规则。
+
 ## 第一次使用
 
 1. 在当前克隆或解压目录读取文件，不使用原作者电脑的绝对路径。工作目录为本Skill目录。未提供工作簿时，先运行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare_research_template.ps1 -AsJson`；将返回的 `template_path` 用可点击本地文件链接交给用户，并说明市场调研A3填关键词反查ASIN、竞品分析A1填对比ASIN、数据源从第2行填商品数据。原样复制母版、不覆盖已有副本，不等待依赖安装。默认保存到桌面“亚马逊产品调研模板”，也可传 `-OutputDir` 指定目录；用户可双击仓库根目录 `领取填写模板.cmd` 领取。详见[模板填写说明](docs/模板填写说明.md)。
@@ -51,6 +53,7 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 | 卖家精灵插件掉线 | [自动登录](docs/sellersprite_plugin_login.md)；同步/异步共用恢复，使用已填凭据，已有导出不重复点击 |
 | 任务标签及时关闭 | [标签管理](docs/browser_tab_management.md)；登记新建页，成果保存校验后关闭，用户原有页及未完成页保留 |
 | 关键词趋势和竞价 | [趋势规则](docs/keyword_trend_seasonality_rules.md)；`run_workflow.py --steps keyword_research` |
+| 关键词抽屉失败、逐词跳过及定点补采 | [自动恢复](docs/keyword_recovery.md)；先刷新重查，连续3词失败才暂停 |
 | 类目布局、数量占比和截图 | [类目规则](docs/market_research_category_section_rules.md)；`fill_custom_template.py`、`capture_sellersprite_categories.py` |
 | 整体指标和六张本地图 | `modules/product_research/scripts/populate_market_summary.py`、`chart-runtime/render_section3_echarts.mjs` |
 | 集合链接和市场报告三图 | [链接规则](docs/asin_collection_links.md)、[三图定位](docs/sellersprite_screenshot_layout.md) |

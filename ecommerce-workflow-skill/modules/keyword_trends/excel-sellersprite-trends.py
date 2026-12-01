@@ -40,6 +40,7 @@ if str(WORKFLOW_MODULES_DIR) not in sys.path:
     sys.path.insert(0, str(WORKFLOW_MODULES_DIR))
 
 from shared.browser_runtime import get_browser_port
+from shared.keyword_recovery import missing_fields, write_status, status_path
 from shared.marketplaces import amazon_domains, get_marketplace, normalize_site_code
 
 DEFAULT_PROJECT_DIR = Path(__file__).resolve().parent
@@ -1257,6 +1258,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="把本次插入的趋势截图转换成 WPS DISPIMG 嵌入单元格图片。完整工作流默认不要开启，避免后续 openpyxl 保存时丢图。",
     )
     args = parser.parse_args(argv)
+    if args.excel.resolve() == args.output.resolve():
+        raise ValueError('输出必须使用独立路径，不能覆盖原始工作簿')
     site = normalize_site_code(args.site)
     marketplace = get_marketplace(site)
     amazon_postal_code = args.amazon_postal_code or marketplace.postal_code
@@ -1302,6 +1305,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     browser_state_dir = args.browser_state_dir or args.project_dir
     generated_chart_paths: list[Path] = []
 
+    browser_exit = 0
+    status_path(args.output).unlink(missing_ok=True)
     if args.skip_screenshot:
         print("skip-screenshot 模式：不调用截图脚本，直接检查已有 PNG。")
     else:
@@ -1323,14 +1328,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             amazon_postal_code=amazon_postal_code,
             data_output=data_output,
         )
+        browser_exit = result.returncode
         if result.returncode != 0:
-            print(f"截图脚本返回非零状态 {result.returncode}，将继续检查已生成的 PNG。")
+            print(f"采集已暂停，先保存已成功结果和逐词记录，状态码 {result.returncode}。")
+
+    payload = json.loads(data_output.read_text(encoding='utf-8')) if data_output.exists() and not args.skip_screenshot else {}
+    outcomes = {item['keyword']: item for item in payload.get('results', [])}
 
     available = []
     missing = []
     for index, item in enumerate(items, start=1):
         chart_path = chart_path_for_keyword(args.project_dir, args.prefix, item.keyword, index=index)
-        if chart_path.exists():
+        outcome = outcomes.get(item.keyword)
+        if chart_path.exists() and (outcome is None or outcome.get('trendStatus') == 'success'):
             available.append((item, chart_path))
             generated_chart_paths.append(chart_path)
             print(f"已生成: {item.keyword} -> {chart_path}")
@@ -1339,8 +1349,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"跳过: {item.keyword}，未找到图片 {chart_path}")
 
     if not available:
-        print("没有可插入图片，脚本结束，不更新 Excel 副本。")
-        return 0
+        print('本轮没有成功趋势图，仍保存缺项检查点，不冒充完整完成。')
 
     inserted = insert_images(worksheet, available)
     category_moved = reanchor_category_overview_images(
@@ -1389,6 +1398,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             site=site,
         )
         print(f"成功回填站内搜索结果数量: {amazon_written}")
+    for item in items:
+        outcome = outcomes.get(item.keyword)
+        if outcome is None:
+            continue
+        fields = missing_fields(outcome)
+        # 普通采集失败不能沿用模板旧值、旧图，也不能写成平台无数据的斜杠。
+        if '搜索趋势' in fields:
+            remove_images_at_cells(worksheet, [item.image_cell])
+        for label in fields - {'搜索趋势'}:
+            header_cell = amazon_result_header if label == '站内结果呈现' else trend_headers.get(label)
+            if header_cell is not None:
+                worksheet.cell(keyword_item_row(item), header_cell.column).value = None
+        if fields:
+            worksheet[item.keyword_cell].hyperlink = get_marketplace(site).amazon_search_url(item.keyword)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(args.output)
     if args.embed_wps_cell_images:
@@ -1415,14 +1438,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             peak_column=trend_headers["旺季月搜索量"].column,
         )
         print(f"已按旺季月搜索量降序排列：{sort_result['rows']} 个关键词")
+    if payload:
+        status_file = write_status(args.output, payload, previous_workbook=args.excel)
+        gaps = [item['keyword'] for item in payload['results'] if missing_fields(item)]
+        print(f'[关键词状态] {status_file}；缺项{len(gaps)}个：{gaps}', flush=True)
     print(f"已保存 Excel 副本: {args.output}")
     print(f"成功插入数量: {len(inserted)}")
     if missing:
         print("跳过关键词:")
         for item, chart_path in missing:
             print(f"  {item.keyword}: 缺少图片 {chart_path}")
-    if args.keep_run_artifacts:
-        print("已按参数保留运行临时文件。")
+    if args.keep_run_artifacts or missing or browser_exit:
+        print('已保留本批采集文件和失败记录，供自动定点恢复。')
     else:
         removed_artifacts = cleanup_run_artifacts(
             project_dir=args.project_dir,
@@ -1430,7 +1457,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         if removed_artifacts:
             print(f"已清理运行临时文件数量: {len(removed_artifacts)}")
-    return 0
+    return browser_exit
 
 
 if __name__ == "__main__":

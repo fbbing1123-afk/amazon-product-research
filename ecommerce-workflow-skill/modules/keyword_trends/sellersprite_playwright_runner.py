@@ -20,6 +20,7 @@ if str(WORKFLOW_MODULES_DIR) not in sys.path:
 
 from shared.browser_runtime import get_browser_port
 from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_pages
+from shared.keyword_recovery import CONSECUTIVE_FAILURE_LIMIT, missing_fields
 from shared.amazon_access import (
     AmazonAccessRequired, ensure_amazon_access, goto_amazon, is_amazon_access_url, pending_amazon_access_page,
 )
@@ -153,10 +154,10 @@ def evaluate_state(page) -> dict[str, Any]:
             return { status: 'manual', reason: 'login', message: '检测到登录页面、扫码或登录控件', url };
           }
           if (/验证码|安全验证|滑块|机器人检测|机器人校验|captcha|robot\\s*check|geetest|arkose/i.test(pageAndDialogText)
-              || [...document.querySelectorAll('iframe, [class], [id]')].some(el => /captcha|robot[-_]?check|geetest|arkose|challenge/i.test(`${el.className || ''} ${el.id || ''} ${el.src || ''}`))) {
+              || [...document.querySelectorAll('iframe, [class], [id]')].some(el => isVisible(el) && /captcha|robot[-_]?check|geetest|arkose|challenge/i.test(`${el.className || ''} ${el.id || ''} ${el.src || ''}`))) {
             return { status: 'manual', reason: 'captcha', message: '检测到验证码、安全验证或机器人检测', url };
           }
-          if (/VIP|会员|权限不足|无权限|试用到期/.test(pageAndDialogText)) {
+          if (/权限不足|无权限|试用到期|会员已到期|会员已过期|当前套餐不支持/.test(pageAndDialogText)) {
             return { status: 'manual', reason: 'vip', message: '检测到 VIP、会员或权限限制提示', url };
           }
           if (/账号异常|访问过于频繁|请稍后再试|风控/.test(pageAndDialogText)) {
@@ -699,14 +700,14 @@ def open_first_row_monthly_drawer(page) -> None:
           const rect = el.getBoundingClientRect();
           return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
         }""",
-        timeout=6000,
+        timeout=15000,
     )
     page.wait_for_function(
         """() => {
           const el = document.getElementById('search-trends');
           return !!(el && el.__vue__ && el.__vue__.chart);
         }""",
-        timeout=6000,
+        timeout=15000,
     )
     sleep(page, 700)
 
@@ -1876,9 +1877,14 @@ def collect_trend_result(page) -> dict[str, Any]:
         if not set_ppc_history_mode(page, monthly=False):
             raise RuntimeError("未能切换到周度 PPC 数据。")
         ppc = extract_ppc_data(page)
+        if ppc.get('ppcStatus') == 'blocked':
+            raise ManualActionRequired(ppc.get('ppcError') or '竞价读取权限受限', reason='vip', stage='ppc')
         if click_ppc_monthly_history(page):
             ppc = merge_ppc_data(ppc, extract_ppc_data(page))
+    except ManualActionRequired:
+        raise
     except Exception as exc:
+        guard_manual_state(page, 'ppc-recovery')
         ppc = {"ppcStatus": "not_available", "ppcError": str(exc), "ppcMonthly": [], "ppcWeekly": []}
     return {"trendStatus": "success", "base64": base64_png, "zoom": zoom, "trendMonthly": trend_monthly, **ppc}
 
@@ -1903,10 +1909,6 @@ def process_keyword(
     amazon_postal_code: str | None = None,
 ) -> dict[str, Any]:
     keyword = str(job["keyword"])
-    guard_manual_state(page, "before-keyword")
-    close_drawer_if_open(page)
-    safe_auto_handle_page_issue(page)
-    search_keyword(page, keyword)
     trend_result: dict[str, Any] = {
         "trendStatus": "not_available",
         "trendError": "",
@@ -1917,22 +1919,40 @@ def process_keyword(
         "ppcError": "",
         "base64": "",
     }
-    try:
+    for attempt in range(2):
         try:
-            trend_result = collect_trend_result(page)
-        except Exception:
+            guard_manual_state(page, 'before-keyword')
+            if attempt:
+                print(f'[自动恢复] {keyword}：刷新页面后重新查询，第2次尝试', flush=True)
+                page.reload(wait_until='domcontentloaded', timeout=45000)
+                wait_loading_gone(page, 15000)
+                guard_manual_state(page, 'after-keyword-refresh')
+                ensure_sellersprite_site(page, site)
             close_drawer_if_open(page)
+            safe_auto_handle_page_issue(page)
             search_keyword(page, keyword)
             trend_result = collect_trend_result(page)
-    except Exception as exc:
-        trend_result["trendError"] = str(exc)
-        safe_auto_handle_page_issue(page)
-        close_drawer_if_open(page)
+            if not trend_result.get('base64') or trend_result.get('trendStatus') != 'success':
+                raise RuntimeError('搜索量趋势图未生成')
+            break
+        except ManualActionRequired:
+            raise
+        except Exception as exc:
+            # 先识别已出现的登录或验证，避免刷新覆盖需要用户处理的现场。
+            guard_manual_state(page, 'keyword-recovery')
+            trend_result['trendError'] = str(exc)
+            print(f'[关键词] {keyword}：第{attempt + 1}次未成功：{exc}', flush=True)
+    else:
+        return {**job, **trend_result, 'status': 'failed', 'attempts': 2,
+                'trendStatus': 'failed', 'amazonResultStatus': 'not_attempted',
+                'amazonResultError': '趋势重试失败，先继续下一关键词'}
+    try:
+        amazon_result = extract_amazon_result(page, keyword, site=site, amazon_postal_code=amazon_postal_code)
     finally:
         close_drawer_if_open(page)
-    amazon_result = extract_amazon_result(page, keyword, site=site, amazon_postal_code=amazon_postal_code)
-    close_drawer_if_open(page)
-    return {**job, "status": "success", **trend_result, **amazon_result}
+    result = {**job, **trend_result, **amazon_result, 'attempts': attempt + 1}
+    result['status'] = 'partial' if missing_fields(result) else 'success'
+    return result
 
 
 def run_sellersprite_workflow(
@@ -1948,8 +1968,18 @@ def run_sellersprite_workflow(
     marketplace = get_marketplace(site)
     amazon_postal_code = amazon_postal_code or marketplace.postal_code
     jobs = build_chart_jobs(project_dir, keywords, prefix)
-    payload: dict[str, Any] = {"halted": False, "haltReason": "", "total": len(jobs), "successCount": 0, "results": []}
+    payload: dict[str, Any] = {"halted": False, "haltReason": "", "site": marketplace.code,
+                             "total": len(jobs), "successCount": 0, "results": []}
     logs: list[str] = []
+    project_dir.mkdir(parents=True, exist_ok=True)
+    data_output.parent.mkdir(parents=True, exist_ok=True)
+
+    def checkpoint():
+        # 每词落盘，外部中断和连续失败都保留已完成的取数、图片和失败原因。
+        payload['successCount'] = sum(item.get('status') == 'success' for item in payload['results'])
+        temporary = data_output.with_suffix('.tmp')
+        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+        temporary.replace(data_output)
 
     with sync_playwright() as p:
         browser, _context, page = connect_cdp(p, port)
@@ -1959,37 +1989,48 @@ def run_sellersprite_workflow(
             ensure_sellersprite_site(page, marketplace.code)
             halted = False
             halt_reason = ""
+            consecutive = 0
             for job in jobs:
                 if halted:
-                    payload["results"].append({**job, "status": "failed", "stage": "halted", "error": f"前序关键词触发人工处理状态: {halt_reason}", "halted": True})
+                    payload["results"].append({**job, "status": "not_attempted", "stage": "halted", "error": f"前序任务已暂停: {halt_reason}", "halted": True})
+                    checkpoint()
                     continue
                 keyword = str(job["keyword"])
                 try:
                     result = process_keyword(page, job, site=marketplace.code, amazon_postal_code=amazon_postal_code)
                     output = Path(str(job["output"]))
                     base64_png = str(result.get("base64") or "")
-                    if base64_png:
+                    if base64_png and result.get('trendStatus') == 'success':
                         size = write_chart_png(base64_png, output)
-                        logs.append(json.dumps({"status": "success", "keyword": keyword, "output": str(output), "bytes": size}, ensure_ascii=False))
+                        logs.append(json.dumps({"status": result['status'], "keyword": keyword, "output": str(output), "bytes": size}, ensure_ascii=False))
                     else:
-                        logs.append(json.dumps({"status": "success", "keyword": keyword, "output": str(output), "bytes": 0, "noImage": True}, ensure_ascii=False))
+                        # 移除同路径旧图，防止将以前批次的图片误当作本次成功结果。
+                        output.unlink(missing_ok=True)
+                        logs.append(json.dumps({"status": "failed", "keyword": keyword, "output": str(output), "bytes": 0, "noImage": True}, ensure_ascii=False))
                     result.pop("base64", None)
                     payload["results"].append(result)
-                    print(f"完成: {keyword} -> {output}")
+                    print(f"{'完成' if result['status'] == 'success' else '记录缺项并继续'}: {keyword} -> {output}", flush=True)
                 except ManualActionRequired as exc:
                     halted = True
                     halt_reason = exc.reason
                     payload["results"].append({**job, "status": "failed", "stage": exc.stage, "error": str(exc), "halted": True, "reason": exc.reason})
-                    print(f"停止: {keyword} ({exc.stage}) {exc}")
+                    print(f"停止: {keyword} ({exc.stage}) {exc}", flush=True)
                 except Exception as exc:
                     payload["results"].append({**job, "status": "failed", "stage": "keyword", "error": str(exc), "halted": False})
-                    print(f"失败: {keyword} {exc}")
-                    safe_auto_handle_page_issue(page)
-                    close_drawer_if_open(page)
+                    Path(str(job['output'])).unlink(missing_ok=True)
+                    print(f"记录失败并继续: {keyword} {exc}", flush=True)
+                if not halted:
+                    consecutive = consecutive + 1 if missing_fields(payload['results'][-1]) else 0
+                    if consecutive >= CONSECUTIVE_FAILURE_LIMIT:
+                        halted = True
+                        halt_reason = 'consecutive_keyword_failures'
+                        print(f'[暂停] 连续{consecutive}个关键词自动恢复后仍未成功，保留结果及当前页面', flush=True)
+                payload.update(halted=halted, haltReason=halt_reason, consecutiveFailures=consecutive)
+                checkpoint()
             payload["halted"] = halted
             payload["haltReason"] = halt_reason
             payload["successCount"] = sum(1 for item in payload["results"] if item.get("status") == "success")
-            data_output.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            checkpoint()
             if (not halted and payload['successCount'] == len(jobs)
                     and all(item.get('amazonResultStatus') not in ('failed', 'blocked') for item in payload['results'])):
                 complete_task_page(page)

@@ -12,6 +12,7 @@ from openpyxl import load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.utils import get_column_letter
 from PIL import Image
+from shared.keyword_recovery import keyword_key, read_gaps
 import xml.etree.ElementTree as ET
 
 
@@ -403,8 +404,9 @@ def validate_competitor_title_format(path: Path, template_path: Path) -> GateRep
         template_wb.close()
 
 
-def validate_keyword_research(path: Path) -> GateReport:
+def validate_keyword_research(path: Path, *, keyword_status: Path | None = None) -> GateReport:
     failures: list[str] = []
+    gaps = read_gaps(path, keyword_status) if keyword_status else {}
     workbook = load_workbook(path, data_only=False, rich_text=True)
     try:
         sheet = find_sheet(workbook, "市场调研")
@@ -420,12 +422,16 @@ def validate_keyword_research(path: Path) -> GateReport:
         if not rows:
             failures.append("关键词区域没有数据行")
         image_evidence = sheet_image_evidence(path, workbook, sheet)
+        names = {keyword_key(sheet.cell(row, 1).value) for row in rows}
+        if set(gaps) - names:
+            failures.append('关键词失败清单包含当前表中不存在的关键词')
 
         for row in rows:
             keyword = text(sheet.cell(row, 1).value)
             if not keyword:
                 failures.append(f"第 {row} 行关键词为空")
                 continue
+            allowed = gaps.get(keyword_key(keyword), set())
             link = sheet.cell(row, 1).hyperlink
             target = text(link.target if link else "")
             if "amazon." not in target.lower() or "/s?" not in target.lower():
@@ -437,11 +443,12 @@ def validate_keyword_research(path: Path) -> GateReport:
                 (8, "旺季月搜索量"),
                 (9, "旺季竞价"),
             ):
-                if sheet.cell(row, column).value in (None, ""):
+                if sheet.cell(row, column).value in (None, "") and label not in allowed:
                     failures.append(f"关键词“{keyword}”的{label}为空")
             image = image_evidence.get((row, 2))
             if image is None:
-                failures.append(f"关键词“{keyword}”趋势图缺失")
+                if '搜索趋势' not in allowed:
+                    failures.append(f"关键词“{keyword}”趋势图缺失")
                 continue
             if not image.real:
                 failures.append(f"关键词“{keyword}”趋势图为空白或无法读取")
@@ -459,7 +466,7 @@ def validate_keyword_research(path: Path) -> GateReport:
         return GateReport(
             "keyword_research",
             path,
-            {"rows": len(rows), "images": sum(1 for row in rows if (row, 2) in image_evidence)},
+            {"rows": len(rows), "images": sum(1 for row in rows if (row, 2) in image_evidence), 'skipped': len(gaps)},
         )
     finally:
         workbook.close()
@@ -919,11 +926,11 @@ def validate_final_package(
     return reports
 
 
-def run_step_gate(step: str, path: Path) -> GateReport:
+def run_step_gate(step: str, path: Path, *, keyword_status: Path | None = None) -> GateReport:
     if step == 'market_narrative':
         return validate_market_narrative(path)
     if step in {"keyword_research", "keyword_backfill", "keyword_trends"}:
-        return validate_keyword_research(path)
+        return validate_keyword_research(path, keyword_status=keyword_status)
     if step in {"category_research", "product_research"}:
         return validate_category_research(path)
     if step == "market_analysis":

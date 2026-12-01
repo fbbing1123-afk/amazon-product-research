@@ -59,6 +59,7 @@ from shared.paths import ensure_dir, resolve_existing_file
 from shared.power import workflow_power_hold
 from shared.quality_gates import run_step_gate, validate_zip_package
 from shared.runtime_monitor import initialize_monitor, monitor_event
+from shared.keyword_recovery import copy_status
 
 
 DEFAULT_STEPS = ("keyword_research", "category_research", "market_analysis", "review_research")
@@ -637,16 +638,17 @@ def _main(power_hold_stack: ExitStack) -> int:
             "market_analysis",
             "review_research",
         }:
-            gate_report = run_step_gate(step, current_workbook)
+            keyword_status = results.get('keyword_status') if step == 'keyword_research' else None
+            gate_report = run_step_gate(step, current_workbook, keyword_status=keyword_status)
             monitor_event(
-                "step_quality_gate_passed",
+                "step_completed_with_gaps" if gate_report.metrics.get('skipped') else "step_quality_gate_passed",
                 step=step,
                 gate=gate_report.gate,
                 workbook=str(current_workbook),
                 metrics=str(gate_report.metrics),
             )
             print(
-                f"[quality_gate] {step} passed: {gate_report.metrics}",
+                f"[quality_gate] {step} {'带已记录缺项继续' if gate_report.metrics.get('skipped') else 'passed'}: {gate_report.metrics}",
                 flush=True,
             )
 
@@ -654,6 +656,9 @@ def _main(power_hold_stack: ExitStack) -> int:
     if current_workbook != final_output:
         final_output.parent.mkdir(parents=True, exist_ok=True)
         final_output.write_bytes(current_workbook.read_bytes())
+        keyword_status = copy_status(current_workbook, final_output)
+        if keyword_status:
+            results['keyword_status'] = keyword_status
         current_workbook = final_output
         results["current_workbook"] = current_workbook
 
@@ -715,7 +720,7 @@ def _main(power_hold_stack: ExitStack) -> int:
         )
     else:
         monitor_event("workflow_finished", final_workbook=str(current_workbook))
-        print("[workflow] completed")
+        print('[workflow] 本轮脚本结束；存在关键词缺项时仍需最终完整验收' if results.get('keyword_status') else '[workflow] completed')
     for key, path in results.items():
         print(f"[workflow] {key}: {path}")
     return 0
