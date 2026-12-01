@@ -6,7 +6,7 @@
 
 任务页面按[标签管理](ecommerce-workflow-skill/docs/browser_tab_management.md)收尾：本次新建的关键词、商品、截图及报告页在成果保存校验后及时关闭，AI临时补采也遵守；用户原有页和未完成任务页保留。
 
-关键词趋势抽屉打不开时按[恢复规则](ecommerce-workflow-skill/docs/keyword_recovery.md)刷新页面并重新查询一次；仍失败自动记录、继续下一词，默认连续3词失败才暂停。已成功结果逐词保留，普通缺项允许后续阶段继续，最终完整验收仍会列出未补齐项。本功能当前为本地开发提交，尚未同步GitHub。
+关键词趋势抽屉打不开时按[恢复规则](ecommerce-workflow-skill/docs/keyword_recovery.md)刷新页面并重新查询一次；仍失败自动记录、继续下一词，默认连续3词失败才暂停。已成功结果逐词保留，普通缺项允许后续阶段继续，最终完整验收仍会列出未补齐项。该功能及Codex自主诊断恢复指引已于2026-12-01合入main并同步GitHub；已克隆项目可更新main，旧固定测试ZIP不会自动更新。
 
 ## 准备与填写
 
