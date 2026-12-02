@@ -1041,9 +1041,10 @@ def reanchor_category_overview_images(worksheet, trend_cells: Sequence[str]) -> 
     return moved
 
 
-def is_port_open(port: int = DEBUG_PORT) -> bool:
+def is_port_open(port: int | None = None) -> bool:
     """Check if a TCP port is listening on localhost."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    port = get_browser_port() if port is None else port
     try:
         sock.settimeout(1)
         return sock.connect_ex(("127.0.0.1", port)) == 0
@@ -1063,7 +1064,8 @@ def is_devtools_port(port: int) -> bool:
     return bool(payload.get("webSocketDebuggerUrl"))
 
 
-def find_available_debug_port(start: int = DEBUG_PORT, attempts: int = 20) -> int:
+def find_available_debug_port(start: int | None = None, attempts: int = 20) -> int:
+    start = get_browser_port() if start is None else start
     for candidate in range(start, start + attempts):
         if not is_port_open(candidate):
             return candidate
@@ -1071,8 +1073,9 @@ def find_available_debug_port(start: int = DEBUG_PORT, attempts: int = 20) -> in
             return candidate
     raise RuntimeError(f"????? Chrome ????: {start}-{start + attempts - 1}")
 
-def launch_chrome(port: int = DEBUG_PORT, user_data_dir: Path | None = None) -> None:
+def launch_chrome(port: int | None = None, user_data_dir: Path | None = None) -> None:
     """Launch Chrome with remote debugging enabled."""
+    port = get_browser_port() if port is None else port
     if user_data_dir is None:
         user_data_dir = DEFAULT_PROJECT_DIR / CHROME_USER_DATA_DIR
     user_data_dir = Path(user_data_dir)
@@ -1137,12 +1140,13 @@ def cleanup_browser_tabs(
 def setup_browser_session(
     project_dir: Path,
     session: str = "default",
-    port: int = DEBUG_PORT,
+    port: int | None = None,
     browser_state_dir: Path | None = None,
     use_existing_browser: bool = False,
 ) -> bool:
     """Ensure Chrome is running and Sellersprite is logged in using Python Playwright."""
     global ACTIVE_DEBUG_PORT
+    port = get_browser_port() if port is None else port
     state_dir = browser_state_dir or project_dir
     user_data_dir = state_dir / CHROME_USER_DATA_DIR
     env = build_screenshot_environment()

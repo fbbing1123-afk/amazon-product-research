@@ -1,5 +1,6 @@
 """检查记录端口的兼容性、各阶段默认值以及切换后的连接目标。"""
 import argparse
+from contextlib import ExitStack
 import json
 from pathlib import Path
 import runpy
@@ -84,6 +85,45 @@ class BrowserRuntimeTests(unittest.TestCase):
         launch.assert_called_once()
         runtime.chromium.connect_over_cdp.assert_called_once_with('http://127.0.0.1:19234')
         self.assertEqual(result['debugger_address'], '127.0.0.1:19234')
+
+    def test_imported_keyword_function_reads_changed_config_at_call_time(self):
+        from keyword_trends import sellersprite_playwright_runner as runner
+        temporary = Path(self.temporary.name)
+        for explicit, expected in ((None, 19241), (19242, 19242)):
+            self.save({'port': 19241})
+            with ExitStack() as stack:
+                runtime = Mock()
+                manager = Mock(__enter__=Mock(return_value=runtime), __exit__=Mock(return_value=False))
+                stack.enter_context(patch.object(runner, 'require_sync_playwright', return_value=Mock(return_value=manager)))
+                connect = stack.enter_context(patch.object(runner, 'connect_cdp', return_value=(Mock(), Mock(), Mock())))
+                for name in ('navigate_sellersprite_tool', 'sleep', 'ensure_sellersprite_site',
+                             'complete_task_page', 'disconnect_browser'):
+                    stack.enter_context(patch.object(runner, name))
+                runner.run_sellersprite_workflow(temporary, [], 'test', temporary/'result.json', port=explicit)
+                self.assertEqual(expected, connect.call_args.args[1])
+
+    def test_review_function_resolves_config_and_preserves_explicit_address(self):
+        from review_research import run as review
+        temporary = Path(self.temporary.name)
+        for explicit, expected in ((None, '127.0.0.1:19243'), ('127.0.0.1:19244', '127.0.0.1:19244')):
+            self.save({'port': 19243})
+            with patch.object(review, 'run_command') as command, patch.object(review, 'monitor_event'):
+                review.run_review_research(source=temporary/'input.xlsx', name='test', output_dir=temporary,
+                                           python_exe='python', asins=['B012345678'], debugger_address=explicit)
+            argv = command.call_args.args[1]
+            self.assertEqual(expected, argv[argv.index('--debugger-address') + 1])
+
+    def test_category_function_reads_config_only_when_argument_omitted(self):
+        from product_research import run as product
+        temporary = Path(self.temporary.name)
+        for explicit in (None, '127.0.0.1:19246'):
+            with patch.object(product, 'get_debugger_address', return_value='127.0.0.1:19245') as address, \
+                 patch.object(product, 'protect_workbook_images', side_effect=RuntimeError('stop before IO')):
+                with self.assertRaisesRegex(RuntimeError, 'stop before IO'):
+                    product.run_category_research(source=temporary/'source.xlsx', template=temporary/'template.xlsx',
+                        name='test', output_dir=temporary, python_exe='python', node_exe='node',
+                        category_overview_debugger_address=explicit)
+            self.assertEqual(1 if explicit is None else 0, address.call_count)
 
 
 if __name__ == '__main__':

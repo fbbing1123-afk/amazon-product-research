@@ -72,12 +72,14 @@ def run_category_research(
     node_exe: str,
     force: bool = False,
     capture_category_overviews: bool = True,
-    category_overview_debugger_address: str = get_debugger_address(),
+    category_overview_debugger_address: str | None = None,
     category_overview_limit: int | None = 5,
     site: str = "US",
     amazon_postal_code: str | None = None,
 ) -> dict[str, Path]:
     print("[category_research] start")
+    category_overview_debugger_address = (get_debugger_address() if category_overview_debugger_address is None
+                                         else category_overview_debugger_address)
     protected_sources: dict[str, Path] = {}
     source_for_processing = protect_workbook_images(
         path=source,
@@ -233,7 +235,7 @@ def run_product_research(
     node_exe: str,
     force: bool = False,
     capture_category_overviews: bool = True,
-    category_overview_debugger_address: str = get_debugger_address(),
+    category_overview_debugger_address: str | None = None,
     category_overview_limit: int | None = 5,
     site: str = "US",
     amazon_postal_code: str | None = None,

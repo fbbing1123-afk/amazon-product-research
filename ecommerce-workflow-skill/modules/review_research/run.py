@@ -36,7 +36,7 @@ def run_review_research(
     python_exe: str,
     site: str = "US",
     amazon_postal_code: str | None = None,
-    debugger_address: str = get_debugger_address(),
+    debugger_address: str | None = None,
     asins: list[str] | None = None,
     asin_limit: int | None = None,
     max_pages: int = 10,
@@ -49,6 +49,7 @@ def run_review_research(
     star_filter: str = "both",
 ) -> dict[str, Path]:
     print("[review_research] start")
+    debugger_address = get_debugger_address() if debugger_address is None else debugger_address
     review_asins = list(dict.fromkeys(asins or extract_review_asins_from_workbook(source)))
     effective_asin_count = len(review_asins)
     if asin_limit is not None:

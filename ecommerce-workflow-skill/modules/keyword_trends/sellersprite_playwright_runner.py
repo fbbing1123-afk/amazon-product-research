@@ -260,7 +260,7 @@ def safe_auto_handle_page_issue(page) -> dict[str, Any]:
     return {"action": "none", "reason": str(state.get("reason") or ""), "recovered": state.get('status') == 'ok'}
 
 
-def cleanup_browser_tabs(project_dir: Path, port: int = get_browser_port(), keep_sellersprite_keyword_pages: int = 1, close_amazon_tabs: bool = True) -> int:
+def cleanup_browser_tabs(project_dir: Path, port: int | None = None, keep_sellersprite_keyword_pages: int = 1, close_amazon_tabs: bool = True) -> int:
     """兼容旧调用参数，但仅清理明确登记且完成的任务页，不按域名批量关闭。"""
     return close_completed_task_pages()
 
@@ -483,7 +483,8 @@ def navigate_sellersprite_tool(page, target_url: str, link_text: str) -> None:
     page.goto(target_url, wait_until="domcontentloaded", timeout=45_000)
 
 
-def ensure_sellersprite_login(project_dir: Path, port: int = get_browser_port(), state_file_name: str = ".browser-state.json") -> bool:
+def ensure_sellersprite_login(project_dir: Path, port: int | None = None, state_file_name: str = ".browser-state.json") -> bool:
+    port = get_browser_port() if port is None else port
     sync_playwright = require_sync_playwright()
     state_file = project_dir / state_file_name
     with sync_playwright() as p:
@@ -2000,10 +2001,11 @@ def run_sellersprite_workflow(
     keywords: Sequence[str],
     prefix: str,
     data_output: Path,
-    port: int = get_browser_port(),
+    port: int | None = None,
     site: str = "US",
     amazon_postal_code: str | None = None,
 ) -> BrowserRunResult:
+    port = get_browser_port() if port is None else port
     sync_playwright = require_sync_playwright()
     marketplace = get_marketplace(site)
     amazon_postal_code = amazon_postal_code or marketplace.postal_code
@@ -2082,10 +2084,11 @@ def run_sellersprite_workflow(
 
 def retry_failed_amazon_results(
     data_path: Path,
-    port: int = get_browser_port(),
+    port: int | None = None,
     site: str = "US",
     amazon_postal_code: str | None = None,
 ) -> int:
+    port = get_browser_port() if port is None else port
     if not data_path.exists():
         return 0
     try:
