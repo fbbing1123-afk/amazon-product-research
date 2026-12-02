@@ -87,6 +87,25 @@ class KeywordAttemptTests(unittest.TestCase):
         self.page.reload.assert_not_called()
         self.amazon.assert_not_called()
 
+    def test_ambiguous_dialog_is_preserved_without_query_or_refresh(self):
+        with patch.object(runner, 'safe_auto_handle_page_issue', return_value={
+            'reason': 'modal', 'recovered': False, 'needs_codex': True,
+        }):
+            result = runner.process_keyword(self.page, self.job)
+        self.assertEqual('failed', result['status'])
+        self.assertTrue(result['page_recovery']['needs_codex'])
+        self.page.reload.assert_not_called()
+        self.search.assert_not_called()
+
+    def test_persistent_notice_uses_only_existing_refresh_budget(self):
+        with patch.object(runner, 'safe_auto_handle_page_issue', return_value={
+            'reason': 'modal', 'recovered': False, 'needs_codex': False,
+        }):
+            result = runner.process_keyword(self.page, self.job)
+        self.assertEqual('failed', result['status'])
+        self.page.reload.assert_called_once()
+        self.search.assert_not_called()
+
 
 class KeywordBatchTests(unittest.TestCase):
     def run_batch(self, outcomes):

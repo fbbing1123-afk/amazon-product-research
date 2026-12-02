@@ -211,29 +211,53 @@ def wait_loading_gone(page, timeout: int = 30000) -> None:
     )
 
 
-def safe_auto_handle_page_issue(page) -> dict[str, str]:
+def safe_auto_handle_page_issue(page) -> dict[str, Any]:
     try:
         state = evaluate_state(page)
-    except Exception:
-        return {"action": "none", "reason": "unknown"}
+    except Exception as error:
+        return {"action": "none", "reason": "unknown", "recovered": False, "error_type": type(error).__name__}
     if state.get("status") == "manual" and state.get("reason") in MANUAL_STOP_REASONS:
-        return {"action": "manual", "reason": state.get("reason", "manual")}
+        return {"action": "manual", "reason": state.get("reason", "manual"), "recovered": False}
     if state.get("status") == "auto" and state.get("reason") == "modal":
-        page.reload(wait_until="domcontentloaded", timeout=45000)
-        try:
-            wait_loading_gone(page, 15000)
-        except Exception:
-            pass
-        sleep(page, 1200)
-        return {"action": "reload", "reason": "modal"}
+        action = 'none'
+        dialogs = page.locator('.el-dialog__wrapper, .el-message-box__wrapper, .el-notification, .el-message, .modal, [role="dialog"]')
+        for dialog in dialogs.all():
+            if not dialog.is_visible():
+                continue
+            text = dialog.inner_text(timeout=2000)
+            # 只自动关闭明确的普通通知，表单或业务确认留给当前Codex判断。
+            if (re.search(r'登录|验证|权限|删除|提交|支付|购买|导出|确认|password|payment|delete|confirm', text, re.I)
+                    or not re.search(r'通知|公告|温馨提示|系统提示|notice|notification', text, re.I)
+                    or dialog.locator('input:not([type="checkbox"]), textarea, select').count()):
+                return {'action': action, 'reason': 'modal', 'recovered': False, 'needs_codex': True}
+            buttons = dialog.get_by_role('button', name=re.compile(r'^(关闭|我知道了|知道了|close|dismiss|×)$', re.I))
+            if buttons.count() != 1:
+                continue
+            try:
+                buttons.click(timeout=2000)
+                action = 'close'
+                dialog.wait_for(state='hidden', timeout=2000)
+            except Exception:
+                break
+        after = evaluate_state(page)
+        recovered = after.get('status') == 'ok'
+        if recovered:
+            target = page.locator('input[placeholder*="输入关键词"]').first
+            try:
+                if target.is_visible():
+                    target.click(trial=True, timeout=1500)
+            except Exception:
+                recovered = False
+        return {'action': action, 'reason': 'modal', 'recovered': recovered, 'needs_codex': False}
     if state.get("status") == "auto" and state.get("reason") == "loading":
         try:
             wait_loading_gone(page, 15000)
         except Exception:
             pass
         sleep(page, 600)
-        return {"action": "wait", "reason": "loading"}
-    return {"action": "none", "reason": str(state.get("reason") or "")}
+        after = evaluate_state(page)
+        return {"action": "wait", "reason": "loading", "recovered": after.get('status') == 'ok'}
+    return {"action": "none", "reason": str(state.get("reason") or ""), "recovered": state.get('status') == 'ok'}
 
 
 def cleanup_browser_tabs(project_dir: Path, port: int = get_browser_port(), keep_sellersprite_keyword_pages: int = 1, close_amazon_tabs: bool = True) -> int:
@@ -1939,7 +1963,13 @@ def process_keyword(
                 guard_manual_state(page, 'after-keyword-refresh')
                 ensure_sellersprite_site(page, site)
             close_drawer_if_open(page)
-            safe_auto_handle_page_issue(page)
+            issue = safe_auto_handle_page_issue(page)
+            if isinstance(issue, dict) and issue.get('reason') == 'modal' and issue.get('recovered') is False:
+                if issue.get('needs_codex'):
+                    return {**job, 'status': 'failed', 'attempts': attempt + 1,
+                            'trendStatus': 'failed', 'trendError': '弹窗含义无法安全确认，保留页面交由Codex处理',
+                            'amazonResultStatus': 'not_attempted', 'page_recovery': issue}
+                raise RuntimeError('普通弹窗仍未解除，按既有上限刷新重查')
             search_keyword(page, keyword)
             trend_result = collect_trend_result(page)
             if not trend_result.get('base64') or trend_result.get('trendStatus') != 'success':

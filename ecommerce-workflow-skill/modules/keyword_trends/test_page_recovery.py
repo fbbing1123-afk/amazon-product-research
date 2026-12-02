@@ -54,6 +54,27 @@ class PageRecoveryTests(unittest.TestCase):
                     runner.guard_manual_state(self.page, 'fixture')
                 self.assertEqual(reason, raised.exception.reason)
 
+    def test_notice_closes_without_refresh_and_preserves_query(self):
+        self.show('<div role="dialog">系统通知<button onclick="this.parentElement.remove()">关闭</button></div>')
+        self.page.locator('input').fill('test query')
+        result = runner.safe_auto_handle_page_issue(self.page)
+        self.assertEqual('close', result['action'])
+        self.assertTrue(result['recovered'])
+        self.assertEqual('test query', self.page.locator('input').input_value())
+
+    def test_ineffective_close_is_not_reported_as_recovered(self):
+        self.show('<div role="dialog">系统通知<button>关闭</button></div>')
+        result = runner.safe_auto_handle_page_issue(self.page)
+        self.assertFalse(result['recovered'])
+        self.assertTrue(self.page.get_by_role('dialog').is_visible())
+
+    def test_business_confirmation_is_left_for_codex(self):
+        self.show('<div role="dialog">确认删除记录<button onclick="window.clicked=true">关闭</button></div>')
+        result = runner.safe_auto_handle_page_issue(self.page)
+        self.assertTrue(result['needs_codex'])
+        self.assertFalse(result['recovered'])
+        self.assertIsNone(self.page.evaluate('window.clicked'))
+
 
 class PreflightClassificationTests(unittest.TestCase):
     def test_errors_keep_original_type_and_exit_code(self):
