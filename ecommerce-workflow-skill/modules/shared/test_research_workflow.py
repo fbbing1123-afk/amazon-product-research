@@ -86,6 +86,9 @@ class ResearchWorkflowTests(unittest.TestCase):
         state = read_json(self.directory/'workflow.json')
         self.assertEqual('failed', state['stages']['keyword_research']['status'])
         self.assertEqual(7, state['stages']['keyword_research']['attempts'][0]['commands'][0]['exit_code'])
+        task = read_json(self.directory/'next-task.json')
+        self.assertEqual('RuntimeError', task['diagnostics']['error_type'])
+        self.assertTrue(Path(task['diagnostics']['stderr']).is_file())
         self.assertEqual(1, Workflow(self.directory).drive(self.recipe()))
         self.assertEqual(1, len(read_json(self.directory/'workflow.json')['stages']['keyword_research']['attempts']))
 

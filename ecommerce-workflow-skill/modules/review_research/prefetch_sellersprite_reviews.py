@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import time
 from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_page_async
+from shared.failure_evidence import capture_failure_async
 from shared.amazon_access import (
     AmazonAccessRequired, ensure_amazon_access_async, goto_amazon_async, is_amazon_access_url, pending_amazon_access_page,
 )
@@ -236,8 +237,11 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
                                                 and tracker.state not in ('completed', 'canceled')):
             blocked_event.set()
         status = 'needs_user_action' if isinstance(error, NeedsUserAction) else 'failed'
-        log('review_failed', asin=asin, status=status, error=str(error))
-        return {'asin': asin, 'status': status, 'error': str(error)}
+        path = await capture_failure_async(page, run_dir/asin/'failure-evidence', error,
+                                           context={'stage': 'review_download', 'asin': asin, 'action': 'prefetch_reviews'})
+        evidence = [path] if path else []
+        log('review_failed', asin=asin, status=status, error=str(error), failure_evidence=evidence)
+        return {'asin': asin, 'status': status, 'error': str(error), 'failure_evidence': evidence}
     finally:
         if on_prepared and not prepared:
             on_prepared(asin, {'asin':asin,'status':'incomplete','error':'商品取数或导出尚未启动成功'})

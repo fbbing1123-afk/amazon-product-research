@@ -21,6 +21,7 @@ if str(WORKFLOW_MODULES_DIR) not in sys.path:
 from shared.browser_runtime import get_browser_port
 from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_pages
 from shared.keyword_recovery import CONSECUTIVE_FAILURE_LIMIT, missing_fields
+from shared.failure_evidence import capture_failure
 from shared.amazon_access import (
     AmazonAccessRequired, ensure_amazon_access, goto_amazon, is_amazon_access_url, pending_amazon_access_page,
 )
@@ -1673,8 +1674,17 @@ def process_keyword(
     job: dict[str, Any],
     site: str = "US",
     amazon_postal_code: str | None = None,
+    failure_evidence_dir: Path | None = None,
 ) -> dict[str, Any]:
     keyword = str(job["keyword"])
+    evidence = []
+    def record_failure(error, attempt):
+        if failure_evidence_dir is not None:
+            path = capture_failure(page, failure_evidence_dir, error,
+                                   context={'stage': 'keyword_research', 'keyword': keyword,
+                                            'action': 'query_trend', 'attempt': attempt})
+            if path:
+                evidence.append(path)
     trend_result: dict[str, Any] = {
         "trendStatus": "not_available",
         "trendError": "",
@@ -1698,31 +1708,39 @@ def process_keyword(
             issue = safe_auto_handle_page_issue(page)
             if isinstance(issue, dict) and issue.get('reason') == 'modal' and issue.get('recovered') is False:
                 if issue.get('needs_codex'):
+                    record_failure(RuntimeError('ambiguous modal'), attempt + 1)
                     return {**job, 'status': 'failed', 'attempts': attempt + 1,
                             'trendStatus': 'failed', 'trendError': '弹窗含义无法安全确认，保留页面交由Codex处理',
-                            'amazonResultStatus': 'not_attempted', 'page_recovery': issue}
+                            'amazonResultStatus': 'not_attempted', 'page_recovery': issue, 'failure_evidence': evidence}
                 raise RuntimeError('普通弹窗仍未解除，按既有上限刷新重查')
             search_keyword(page, keyword)
             trend_result = collect_trend_result(page)
             if not trend_result.get('base64') or trend_result.get('trendStatus') != 'success':
                 raise RuntimeError('搜索量趋势图未生成')
             break
-        except ManualActionRequired:
+        except ManualActionRequired as error:
+            record_failure(error, attempt + 1)
+            error.failure_evidence = evidence
             raise
         except Exception as exc:
+            record_failure(exc, attempt + 1)
             # 先识别已出现的登录或验证，避免刷新覆盖需要用户处理的现场。
-            guard_manual_state(page, 'keyword-recovery')
+            try:
+                guard_manual_state(page, 'keyword-recovery')
+            except ManualActionRequired as error:
+                error.failure_evidence = evidence
+                raise
             trend_result['trendError'] = str(exc)
             print(f'[关键词] {keyword}：第{attempt + 1}次未成功：{exc}', flush=True)
     else:
         return {**job, **trend_result, 'status': 'failed', 'attempts': 2,
                 'trendStatus': 'failed', 'amazonResultStatus': 'not_attempted',
-                'amazonResultError': '趋势重试失败，先继续下一关键词'}
+                'amazonResultError': '趋势重试失败，先继续下一关键词', 'failure_evidence': evidence}
     try:
         amazon_result = extract_amazon_result(page, keyword, site=site, amazon_postal_code=amazon_postal_code)
     finally:
         close_drawer_if_open(page)
-    result = {**job, **trend_result, **amazon_result, 'attempts': attempt + 1}
+    result = {**job, **trend_result, **amazon_result, 'attempts': attempt + 1, 'failure_evidence': evidence}
     result['status'] = 'partial' if missing_fields(result) else 'success'
     return result
 
@@ -1770,7 +1788,8 @@ def run_sellersprite_workflow(
                     continue
                 keyword = str(job["keyword"])
                 try:
-                    result = process_keyword(page, job, site=marketplace.code, amazon_postal_code=amazon_postal_code)
+                    result = process_keyword(page, job, site=marketplace.code, amazon_postal_code=amazon_postal_code,
+                                             failure_evidence_dir=project_dir/'.workflow-state/failure-evidence')
                     output = Path(str(job["output"]))
                     base64_png = str(result.get("base64") or "")
                     if base64_png and result.get('trendStatus') == 'success':
@@ -1786,10 +1805,14 @@ def run_sellersprite_workflow(
                 except ManualActionRequired as exc:
                     halted = True
                     halt_reason = exc.reason
-                    payload["results"].append({**job, "status": "failed", "stage": exc.stage, "error": str(exc), "halted": True, "reason": exc.reason})
+                    payload["results"].append({**job, "status": "failed", "stage": exc.stage, "error": str(exc), "halted": True, "reason": exc.reason,
+                                               'failure_evidence': getattr(exc, 'failure_evidence', [])})
                     print(f"停止: {keyword} ({exc.stage}) {exc}", flush=True)
                 except Exception as exc:
-                    payload["results"].append({**job, "status": "failed", "stage": "keyword", "error": str(exc), "halted": False})
+                    path = capture_failure(page, project_dir/'.workflow-state/failure-evidence', exc,
+                                           context={'stage': 'keyword_research', 'keyword': keyword})
+                    payload["results"].append({**job, "status": "failed", "stage": "keyword", "error": str(exc), "halted": False,
+                                               'failure_evidence': [path] if path else []})
                     Path(str(job['output'])).unlink(missing_ok=True)
                     print(f"记录失败并继续: {keyword} {exc}", flush=True)
                 if not halted:

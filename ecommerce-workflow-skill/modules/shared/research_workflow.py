@@ -234,11 +234,28 @@ class Workflow:
         return next((s for s, item in self.state['stages'].items() if item['status'] != 'succeeded'), None)
 
     def task(self, stage, reason):
+        attempts = self.state['stages'][stage].get('attempts', [])
+        latest = attempts[-1] if attempts else {}
+        commands = latest.get('commands', [])
+        command = commands[-1] if commands else {}
+        evidence = []
+        attempt_dir = Path(latest['directory']) if latest.get('directory') else None
+        evidence_error = None
+        try:
+            if attempt_dir is not None and attempt_dir.is_dir():
+                evidence = [str(path.resolve()) for path in attempt_dir.rglob('failure-evidence.json')
+                            if path.resolve().is_relative_to(self.directory)]
+        except (OSError, ValueError) as error:
+            evidence_error = type(error).__name__
         task = {'run_id': self.state['run_id'], 'stage': stage, 'status': self.state['stages'][stage]['status'],
                 'reason': reason, 'workbook': self.state['current_workbook'], 'context': self.state['context'],
                 'documentation': str(ROOT / DOCS[stage]), 'sources': self.state.get('sources', []),
                 'recovery_documentation': str(ROOT / 'docs/ai_recovery.md'),
                 'keyword_gaps': self.state.get('keyword_gaps', {}),
+                'diagnostics': {'attempt_directory': str(attempt_dir) if attempt_dir else None,
+                                'stdout': command.get('stdout'), 'stderr': command.get('stderr'),
+                                'error_type': command.get('error_type'), 'failure_evidence': evidence,
+                                'evidence_index_error': evidence_error},
                 'completion': 'AI继续执行本阶段独立入口，再用 run --recipe 记录命令；已有成果可用 accept --result 导入并验收。',
                 'result_fields': {'workbook': '本阶段检查点绝对路径',
                                   'analyses': '评价阶段必须提供本批全部分析JSON路径列表',
@@ -378,7 +395,9 @@ class Workflow:
         else:
             record['exit_code'] = code
             if code:
-                raise RuntimeError(f'{stage} 命令退出码{code}；检查 {stderr} 和 {stdout}')
+                message = f'{stage} 命令退出码{code}；检查 {stderr} 和 {stdout}'
+                record.update(error=message, error_type='RuntimeError')
+                raise RuntimeError(message)
         finally:
             record.update(finished_at=now(), elapsed_seconds=round(time.monotonic()-start, 3))
             self.event('command_finished', **record)

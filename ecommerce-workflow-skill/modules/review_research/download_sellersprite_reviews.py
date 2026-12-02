@@ -24,6 +24,7 @@ REQUIRED_HEADERS = {"ASIN", "标题", "内容", "VP评论", "Vine Voice评论", 
 
 sys.path.insert(0, str((Path(__file__).resolve().parent / "..").resolve()))
 from shared.browser_runtime import get_cdp_url
+from shared.failure_evidence import capture_failure
 from shared.amazon_access import (
     AmazonAccessRequired, ensure_amazon_access, goto_amazon, is_amazon_access_url, pending_amazon_access_page,
 )
@@ -434,11 +435,11 @@ def main() -> int:
                 except Exception as error:
                     keep_page = True
                     result = {"asin": asin, "status": "needs_user_action" if isinstance(error, NeedsUserAction) else "failed", "error": str(error)}
-                    # 失败截图和原下载文件只留本地，便于定点重试。
-                    try:
-                        page.screenshot(path=str(destination / "failure.png"))
-                    except Exception:
-                        pass
+                    # 复用原截图路径并补充只读证据索引，原错误不被采集失败覆盖。
+                    path = capture_failure(page, destination/'failure-evidence', error,
+                                           context={'stage': 'review_download', 'asin': asin, 'action': 'export_reviews'},
+                                           screenshot_path=destination/'failure.png')
+                    result['failure_evidence'] = [path] if path else []
                 finally:
                     if not keep_page and not page.is_closed():
                         page.close()

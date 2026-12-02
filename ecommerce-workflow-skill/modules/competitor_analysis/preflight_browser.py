@@ -23,6 +23,7 @@ from shared.browser_runtime import get_debugger_address
 from shared.marketplaces import get_marketplace  # noqa: E402
 from shared.amazon_access import AmazonAccessRequired
 from keyword_trends.sellersprite_playwright_runner import ManualActionRequired
+from shared.failure_evidence import capture_failure
 
 
 SELLERSPRITE_HOME = "https://www.sellersprite.com/v2/welcome"
@@ -94,38 +95,26 @@ def run_preflight(*, debugger_address: str, site: str, postal_code: str | None) 
 
     endpoint = debugger_address if "://" in debugger_address else f"http://{debugger_address}"
     with sync_playwright() as playwright:
-        browser = playwright.chromium.connect_over_cdp(endpoint)
-        context = browser.contexts[0] if browser.contexts else browser.new_context()
-
-        sellersprite_page = find_page(
-            context,
-            lambda item: "sellersprite.com" in (urlparse(item.url).hostname or ""),
-        )
-        if "sellersprite.com" not in (urlparse(sellersprite_page.url).hostname or ""):
-            sellersprite_page.goto(SELLERSPRITE_HOME, wait_until="domcontentloaded", timeout=60_000)
-        # 集合链接已在本地生成；这里只检查其它卖家精灵功能所需的登录态。
-        ensure_sellersprite_logged_in(sellersprite_page, SELLERSPRITE_HOME)
-
-        amazon_page = find_page(
-            context,
-            lambda item: (urlparse(item.url).hostname or "").lower()
-            in {marketplace.amazon_domain, f"www.{marketplace.amazon_domain}"},
-        )
-        preflight_amazon(
-            amazon_page,
-            site=marketplace.code,
-            postal_code=postal_code or marketplace.postal_code,
-        )
-
-        return {
-            "status": "ready",
-            "browser_started": started_browser,
-            "debugger_address": debugger_address,
-            "site": marketplace.code,
-            "postal_code": postal_code or marketplace.postal_code,
-            "sellersprite_url": sellersprite_page.url,
-            "amazon_url": amazon_page.url,
-        }
+        page = None
+        try:
+            browser = playwright.chromium.connect_over_cdp(endpoint)
+            context = browser.contexts[0] if browser.contexts else browser.new_context()
+            sellersprite_page = find_page(context, lambda item: "sellersprite.com" in (urlparse(item.url).hostname or ""))
+            page = sellersprite_page
+            if "sellersprite.com" not in (urlparse(page.url).hostname or ""):
+                page.goto(SELLERSPRITE_HOME, wait_until="domcontentloaded", timeout=60_000)
+            ensure_sellersprite_logged_in(page, SELLERSPRITE_HOME)
+            amazon_page = find_page(context, lambda item: (urlparse(item.url).hostname or "").lower()
+                                   in {marketplace.amazon_domain, f"www.{marketplace.amazon_domain}"})
+            page = amazon_page
+            preflight_amazon(page, site=marketplace.code, postal_code=postal_code or marketplace.postal_code)
+            return {"status": "ready", "browser_started": started_browser, "debugger_address": debugger_address,
+                    "site": marketplace.code, "postal_code": postal_code or marketplace.postal_code,
+                    "sellersprite_url": sellersprite_page.url, "amazon_url": amazon_page.url}
+        except Exception as error:
+            error.failure_evidence = capture_failure(page, PROJECT_DIR/'.workflow-state/failure-evidence', error,
+                                                     context={'stage': 'browser_preflight'})
+            raise
 
 
 def main() -> int:
@@ -143,9 +132,12 @@ def main() -> int:
     except Exception as exc:
         # 保留原退出码约定，普通异常明确交回Codex，不冒充本人验证待办。
         requires_user = isinstance(exc, (AmazonAccessRequired, ManualActionRequired, PermissionError))
+        path = getattr(exc, 'failure_evidence', None) or capture_failure(
+            None, PROJECT_DIR/'.workflow-state/failure-evidence', exc, context={'stage': 'browser_preflight'})
         print(json.dumps({"status": "needs_user_action" if requires_user else "failed",
                           "error": str(exc), "error_type": type(exc).__name__,
                           "requires_user_action": requires_user,
+                          "failure_evidence": [path] if path else [],
                           "recovery_owner": "user" if requires_user else "codex"}, ensure_ascii=False))
         return 2
     print(json.dumps(result, ensure_ascii=False))

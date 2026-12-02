@@ -106,6 +106,16 @@ class KeywordAttemptTests(unittest.TestCase):
         self.page.reload.assert_called_once()
         self.search.assert_not_called()
 
+    def test_failure_evidence_is_captured_before_existing_refresh(self):
+        actions = []
+        self.page.reload.side_effect = lambda **_: actions.append('reload')
+        with patch.object(runner, 'capture_failure', side_effect=lambda *a, **k: actions.append('evidence') or 'fixture.json'), \
+             patch.object(runner, 'collect_trend_result', side_effect=[TimeoutError('first'), success()]):
+            result = runner.process_keyword(self.page, self.job, failure_evidence_dir=Path('unused-fixture'))
+        self.assertEqual(['evidence', 'reload'], actions)
+        self.assertEqual(['fixture.json'], result['failure_evidence'])
+        self.assertEqual('success', result['status'])
+
 
 class KeywordBatchTests(unittest.TestCase):
     def run_batch(self, outcomes):
