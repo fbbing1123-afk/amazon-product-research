@@ -145,22 +145,32 @@ def evaluate_state(page) -> dict[str, Any]:
           const dialogText = visibleDialogs.map(el => (el.innerText || el.textContent || '').trim()).join(' ').replace(/\\s+/g, ' ');
           const pageAndDialogText = `${compactText} ${dialogText}`;
           const hasKeywordMiner = lowerUrl.includes('/keyword-miner')
-            && !!document.querySelector('input[placeholder*="输入关键词"], tbody tr, #search-anlysis-drawer-echarts-trends, #search-trends');
+            && [...document.querySelectorAll('input[placeholder*="输入关键词"], tbody tr, #search-anlysis-drawer-echarts-trends, #search-trends')].some(isVisible);
+          const alerts = [...document.querySelectorAll('[role="alert"], .el-message, .el-notification')].filter(isVisible);
+          const blockingText = [...visibleDialogs, ...alerts].map(el => el.innerText || '').join(' ')
+            + (hasKeywordMiner ? '' : compactText);
           const hasLoginUrl = /login|signin|sign-in/.test(lowerUrl);
           const hasVisiblePasswordInput = [...document.querySelectorAll('input[type="password"], input[placeholder*="密码"]')].some(isVisible);
           const hasVisibleLoginButton = [...document.querySelectorAll('button, .el-button, a')]
             .some(el => isVisible(el) && /^(登录|登陆|Sign in|Login)$/.test((el.innerText || el.textContent || '').trim()));
-          if (hasLoginUrl || hasVisiblePasswordInput || hasVisibleLoginButton || /扫码|二维码|微信扫码|手机扫码|scan\\s*qr|qr\\s*code/i.test(pageAndDialogText)) {
+          if (hasLoginUrl || hasVisiblePasswordInput || (!hasKeywordMiner && hasVisibleLoginButton)
+              || /扫码登录|微信扫码|手机扫码|scan\\s*qr|qr\\s*code/i.test(blockingText)) {
             return { status: 'manual', reason: 'login', message: '检测到登录页面、扫码或登录控件', url };
           }
-          if (/验证码|安全验证|滑块|机器人检测|机器人校验|captcha|robot\\s*check|geetest|arkose/i.test(pageAndDialogText)
-              || [...document.querySelectorAll('iframe, [class], [id]')].some(el => isVisible(el) && /captcha|robot[-_]?check|geetest|arkose|challenge/i.test(`${el.className || ''} ${el.id || ''} ${el.src || ''}`))) {
+          const challengeControl = [...document.querySelectorAll(
+            '#captchacharacters, input[name*="captcha" i], input[id*="captcha" i], .geetest_panel, .g-recaptcha, iframe'
+          )].some(el => isVisible(el) && (el.tagName !== 'IFRAME'
+            || /captcha|robot[-_]?check|geetest|arkose|challenge/i.test(`${el.className || ''} ${el.id || ''} ${el.src || ''} ${el.title || ''}`)));
+          const challengePrompt = /请.{0,12}(完成|进行|通过|输入|拖动).{0,12}(验证|验证码|滑块)|请.{0,8}(验证|拖动滑块)|verify.{0,15}(human|identity)|complete.{0,12}(captcha|verification)|robot\\s*check/i;
+          const challengeHeading = !hasKeywordMiner && [...document.querySelectorAll('h1, h2, [role="heading"]')]
+            .some(el => isVisible(el) && /^(安全验证|人机验证|验证码|captcha|security verification)$/i.test(el.innerText.trim()));
+          if (challengeControl || challengePrompt.test(blockingText) || challengeHeading) {
             return { status: 'manual', reason: 'captcha', message: '检测到验证码、安全验证或机器人检测', url };
           }
-          if (/权限不足|无权限|试用到期|会员已到期|会员已过期|当前套餐不支持/.test(pageAndDialogText)) {
+          if (/权限不足|无权限|试用到期|会员已到期|会员已过期|当前套餐不支持/.test(blockingText)) {
             return { status: 'manual', reason: 'vip', message: '检测到 VIP、会员或权限限制提示', url };
           }
-          if (/账号异常|访问过于频繁|请稍后再试|风控/.test(pageAndDialogText)) {
+          if (/账号异常|访问过于频繁|请稍后再试|风控/.test(blockingText)) {
             return { status: 'manual', reason: 'risk', message: '检测到账号异常或访问频率限制', url };
           }
           if (/暂无数据|无数据|没有找到|未找到数据/.test(compactText) && !visibleDialogs.length) {

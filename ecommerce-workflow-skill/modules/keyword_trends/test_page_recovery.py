@@ -1,0 +1,72 @@
+"""隔离页面验证状态分类与普通弹窗恢复，不访问业务网站。"""
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+from playwright.sync_api import sync_playwright
+from keyword_trends import sellersprite_playwright_runner as runner
+from competitor_analysis import preflight_browser
+from shared.amazon_access import AmazonAccessRequired
+
+
+class PageRecoveryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.runtime = sync_playwright().start()
+        cls.browser = cls.runtime.chromium.launch(channel='chrome', headless=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.runtime.stop()
+
+    def setUp(self):
+        self.page = self.browser.new_page()
+        self.addCleanup(self.page.close)
+        self.html = ''
+        self.page.route('**/*', lambda route: route.fulfill(content_type='text/html; charset=utf-8', body=self.html))
+
+    def show(self, body, working=True):
+        self.html = ('<input placeholder="输入关键词">' if working else '') + body
+        self.page.goto('https://www.sellersprite.com/v3/keyword-miner/')
+
+    def test_informational_verification_text_is_not_a_challenge(self):
+        for text in ('使用说明：遇到验证码时可以联系管理员。', '安全验证教程', '会员已到期时的常见问题'):
+            with self.subTest(text=text):
+                self.show(f'<p>{text}</p>')
+                self.assertEqual('ready', runner.guard_manual_state(self.page, 'fixture')['reason'])
+
+    def test_visible_controls_and_blocking_messages_still_pause(self):
+        for html, working, reason in (
+            ('<input name="captcha">', True, 'captcha'),
+            ('<div role="dialog">请完成安全验证</div>', True, 'captcha'),
+            ('<h1>安全验证</h1>', False, 'captcha'),
+            ('<div role="alert">当前套餐不支持</div>', True, 'vip'),
+            ('<div role="alert">访问过于频繁</div>', True, 'risk'),
+        ):
+            with self.subTest(html=html):
+                self.show(html, working)
+                with self.assertRaises(runner.ManualActionRequired) as raised:
+                    runner.guard_manual_state(self.page, 'fixture')
+                self.assertEqual(reason, raised.exception.reason)
+
+
+class PreflightClassificationTests(unittest.TestCase):
+    def test_errors_keep_original_type_and_exit_code(self):
+        for error, needs_user in ((TimeoutError('loading'), False), (ConnectionError('CDP'), False),
+                                  (ValueError('locator'), False), (AmazonAccessRequired('验证'), True),
+                                  (runner.ManualActionRequired('登录', 'login'), True),
+                                  (PermissionError('套餐'), True)):
+            with self.subTest(error=error):
+                output = io.StringIO()
+                with patch.object(sys, 'argv', ['preflight']), \
+                     patch.object(preflight_browser, 'run_preflight', side_effect=error), redirect_stdout(output):
+                    self.assertEqual(2, preflight_browser.main())
+                value = json.loads(output.getvalue())
+                self.assertEqual(type(error).__name__, value['error_type'])
+                self.assertEqual(needs_user, value['requires_user_action'])
+                self.assertEqual('user' if needs_user else 'codex', value['recovery_owner'])

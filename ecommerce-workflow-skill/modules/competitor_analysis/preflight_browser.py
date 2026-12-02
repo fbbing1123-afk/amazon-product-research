@@ -21,6 +21,8 @@ from keyword_backfill.seller_sprite_keyword_tool import (  # noqa: E402
 from review_research.scrape_amazon_reviews import preflight_amazon  # noqa: E402
 from shared.browser_runtime import get_debugger_address
 from shared.marketplaces import get_marketplace  # noqa: E402
+from shared.amazon_access import AmazonAccessRequired
+from keyword_trends.sellersprite_playwright_runner import ManualActionRequired
 
 
 SELLERSPRITE_HOME = "https://www.sellersprite.com/v2/welcome"
@@ -139,7 +141,12 @@ def main() -> int:
             postal_code=args.amazon_postal_code,
         )
     except Exception as exc:
-        print(json.dumps({"status": "needs_user_action", "error": str(exc)}, ensure_ascii=False))
+        # 保留原退出码约定，普通异常明确交回Codex，不冒充本人验证待办。
+        requires_user = isinstance(exc, (AmazonAccessRequired, ManualActionRequired, PermissionError))
+        print(json.dumps({"status": "needs_user_action" if requires_user else "failed",
+                          "error": str(exc), "error_type": type(exc).__name__,
+                          "requires_user_action": requires_user,
+                          "recovery_owner": "user" if requires_user else "codex"}, ensure_ascii=False))
         return 2
     print(json.dumps(result, ensure_ascii=False))
     return 0
