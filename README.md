@@ -1,5 +1,7 @@
 # 亚马逊选品调研自动化｜当前测试版
 
+2026-12-03 本地已按 [R01—R06 改进清单](ecommerce-workflow-skill/docs/review_checklist.md)完成修订与隔离验收，保留 Codex + Playwright 架构。相关测试182项中177项通过、5项按条件跳过，未重跑真实平台采集；功能分支 `feature/review-checklist-r01-r06` 尚未推送GitHub。新增进程清理依赖psutil，首次环境检查会按项目依赖清单补齐。旧固定测试包不会自动更新。
+
 当前源码新增统一调度、断点续跑和评价/评论来源强制验收，包含类目前10及市场分析自动填写。桌面已分发的20261127-test1包保持原快照，不会自动更新；本次未重新打包。无需选择新旧流程。先阅读 [开始使用.txt](开始使用.txt) 和 [使用指南](ecommerce-workflow-skill/docs/使用指南.md)。
 
 卖家精灵插件掉线时，评论下载、竞品取数及类目截图会尝试使用浏览器已保存并自动填好的账号密码重新登录，恢复后继续原阶段。验证码、密码错误或恢复超时会保留进度并提示处理，详见[插件自动登录](ecommerce-workflow-skill/docs/sellersprite_plugin_login.md)。
