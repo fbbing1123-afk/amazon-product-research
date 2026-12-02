@@ -21,6 +21,7 @@ from shared.asin_collection_links import infer_workbook_site, source_sheet
 from shared.marketplaces import get_marketplace
 from shared.review_completion import load_analyses
 from shared.keyword_recovery import status_path, read_gaps
+from shared.process_control import terminate_command_tree
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -362,10 +363,17 @@ class Workflow:
                         if elapsed >= timeout:
                             raise TimeoutError(f'{stage} 命令超过 {timeout:g} 秒，保留日志和页面后定点恢复')
         except BaseException as error:
+            record.update(error=str(error), error_type=type(error).__name__)
             if process is not None and process.poll() is None:
-                process.terminate()
-                process.wait(timeout=10)
-            record.update(error=str(error), exit_code=process.returncode if process else None)
+                try:
+                    record['cleanup'] = terminate_command_tree(process)
+                except Exception as cleanup_error:
+                    record['cleanup_error'] = f'{type(cleanup_error).__name__}: {cleanup_error}'
+                try:
+                    process.wait(timeout=5)
+                except Exception as wait_error:
+                    record['cleanup_wait_error'] = f'{type(wait_error).__name__}: {wait_error}'
+            record['exit_code'] = process.returncode if process else None
             raise
         else:
             record['exit_code'] = code

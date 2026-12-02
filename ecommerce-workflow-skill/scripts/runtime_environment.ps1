@@ -34,7 +34,7 @@ function Test-WorkflowPython {
   if (-not $Python -or -not (Test-Path -LiteralPath $Python -PathType Leaf)) { return $false }
   $probe = "import sys; assert sys.version_info >= (3,10)"
   if (-not $BaseOnly) {
-    $probe += "; import openpyxl, PIL, playwright, pandas, numpy; from importlib.metadata import version; v=lambda n:tuple(int(x) for x in version(n).split('.')[:2]); assert v('openpyxl') >= (3,1); assert v('playwright') >= (1,56); assert v('pandas') >= (2,2); assert v('numpy') >= (1,26)"
+    $probe += "; import openpyxl, PIL, playwright, pandas, numpy, psutil; from importlib.metadata import version; v=lambda n:tuple(int(x) for x in version(n).split('.')[:2]); assert v('openpyxl') >= (3,1); assert v('playwright') >= (1,56); assert v('pandas') >= (2,2); assert v('numpy') >= (1,26); assert v('psutil') >= (7,0)"
   }
   & $Python -c $probe *> $null
   return $LASTEXITCODE -eq 0

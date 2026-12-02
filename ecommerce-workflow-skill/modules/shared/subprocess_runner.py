@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Sequence
 
 from shared.runtime_monitor import monitor_event
+from shared.process_control import terminate_command_tree
 
 
 DEFAULT_INACTIVITY_TIMEOUT_SECONDS = 180
@@ -40,19 +41,9 @@ def _path_signatures(paths: Sequence[str | Path]) -> dict[str, int]:
     return signatures
 
 
-def _terminate_process_tree(process: subprocess.Popen) -> None:
-    """只终止当前命令及其子进程，不影响其它浏览器或 Python 进程。"""
-    if process.poll() is not None:
-        return
-    if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-    else:
-        process.kill()
+def _terminate_process_tree(process: subprocess.Popen) -> dict:
+    """兼容已有调用，共用保留浏览器现场的工作进程清理。"""
+    return terminate_command_tree(process)
 
 
 def run_command(
@@ -105,12 +96,35 @@ def run_command(
     reader = threading.Thread(target=read_output, name=f"monitor-{step}", daemon=True)
     reader.start()
     started_monotonic = time.monotonic()
-    last_progress_at = started_monotonic
+    try:
+        return _monitor_command(process, reader, output_queue, step, started_at,
+                                started_monotonic, watch_paths, inactivity_timeout, command_timeout)
+    except BaseException:
+        if process.poll() is None:
+            try:
+                cleanup = _terminate_process_tree(process)
+                monitor_event('command_cleanup', command_step=step, **cleanup)
+            except Exception as cleanup_error:
+                monitor_event('command_cleanup_failed', command_step=step, error=type(cleanup_error).__name__)
+            try:
+                process.wait(timeout=5)
+            except Exception as wait_error:
+                monitor_event('command_cleanup_wait_failed', command_step=step, error=type(wait_error).__name__)
+        raise
+    finally:
+        reader.join(timeout=2)
+        if not reader.is_alive() and process.stdout is not None:
+            process.stdout.close()
+
+
+def _monitor_command(process, reader, output_queue, step, started_at, started_monotonic,
+                     watch_paths, inactivity_timeout, command_timeout):
+    """监控执行和输出；所有异常统一由调用方清理工作子进程。"""
+    last_progress_at = last_heartbeat_at = started_monotonic
     last_warning_at = 0.0
-    last_heartbeat_at = started_monotonic
     signatures = _path_signatures(watch_paths)
     output_closed = False
-    termination_reason = ""
+    termination_reason = ''
     while not output_closed or process.poll() is None:
         current_monotonic = time.monotonic()
         current_signatures = _path_signatures(watch_paths)
@@ -148,7 +162,8 @@ def run_command(
                 timeout_seconds=command_timeout,
                 duration_seconds=round(command_elapsed, 1),
             )
-            _terminate_process_tree(process)
+            cleanup = _terminate_process_tree(process)
+            monitor_event('command_cleanup', command_step=step, **cleanup)
             break
         if idle_seconds >= inactivity_timeout:
             termination_reason = "inactivity_timeout"
@@ -158,7 +173,8 @@ def run_command(
                 idle_seconds=round(idle_seconds, 1),
                 duration_seconds=round(command_elapsed, 1),
             )
-            _terminate_process_tree(process)
+            cleanup = _terminate_process_tree(process)
+            monitor_event('command_cleanup', command_step=step, **cleanup)
             break
         try:
             line = output_queue.get(timeout=1.0)
@@ -181,7 +197,7 @@ def run_command(
         monitor_event("command_output", command_step=step, message=line)
 
     reader.join(timeout=2)
-    return_code = process.wait()
+    return_code = process.wait(timeout=5)
     elapsed = time.perf_counter() - started_at
     print(f"[{step}] elapsed: {elapsed:.1f}s")
     if termination_reason:
