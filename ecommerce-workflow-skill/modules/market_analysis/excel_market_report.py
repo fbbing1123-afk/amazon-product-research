@@ -744,10 +744,6 @@ def money(v: float, symbol: str = "$") -> str:
     return f"{symbol}{whole(v):,}"
 
 
-def clean_old_report_sheets(wb):
-    for name in REPORT_SHEETS:
-        if name in wb.sheetnames:
-            del wb[name]
 
 
 def create_overview_sheet(wb, metrics: Dict[str, Any]):
