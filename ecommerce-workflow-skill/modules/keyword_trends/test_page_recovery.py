@@ -35,7 +35,8 @@ class PageRecoveryTests(unittest.TestCase):
         self.page.goto('https://www.sellersprite.com/v3/keyword-miner/')
 
     def test_informational_verification_text_is_not_a_challenge(self):
-        for text in ('使用说明：遇到验证码时可以联系管理员。', '安全验证教程', '会员已到期时的常见问题'):
+        for text in ('使用说明：遇到验证码时可以联系管理员。', '安全验证教程', '会员已到期时的常见问题',
+                     '使用说明：遇到“请完成安全验证”提示时可以联系管理员。'):
             with self.subTest(text=text):
                 self.show(f'<p>{text}</p>')
                 self.assertEqual('ready', runner.guard_manual_state(self.page, 'fixture')['reason'])
@@ -44,6 +45,7 @@ class PageRecoveryTests(unittest.TestCase):
         for html, working, reason in (
             ('<input name="captcha">', True, 'captcha'),
             ('<div role="dialog">请完成安全验证</div>', True, 'captcha'),
+            ('<div style="position:fixed;inset:0;background:white">请完成安全验证后继续访问</div>', True, 'captcha'),
             ('<h1>安全验证</h1>', False, 'captcha'),
             ('<div role="alert">当前套餐不支持</div>', True, 'vip'),
             ('<div role="alert">访问过于频繁</div>', True, 'risk'),

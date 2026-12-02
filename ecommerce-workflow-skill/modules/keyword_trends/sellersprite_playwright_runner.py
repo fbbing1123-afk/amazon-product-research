@@ -163,9 +163,15 @@ def evaluate_state(page) -> dict[str, Any]:
           )].some(el => isVisible(el) && (el.tagName !== 'IFRAME'
             || /captcha|robot[-_]?check|geetest|arkose|challenge/i.test(`${el.className || ''} ${el.id || ''} ${el.src || ''} ${el.title || ''}`)));
           const challengePrompt = /请.{0,12}(完成|进行|通过|输入|拖动).{0,12}(验证|验证码|滑块)|请.{0,8}(验证|拖动滑块)|verify.{0,15}(human|identity)|complete.{0,12}(captcha|verification)|robot\\s*check/i;
+          const explicitChallenge = [...document.querySelectorAll('div, p, span, h1, h2')].some(el => {
+            if (!isVisible(el) || el.children.length) return false;
+            const message = (el.innerText || '').trim();
+            return message.length < 160 && !/说明|教程|帮助|示例|遇到|如果|常见问题|help|example/i.test(message)
+              && challengePrompt.test(message);
+          });
           const challengeHeading = !hasKeywordMiner && [...document.querySelectorAll('h1, h2, [role="heading"]')]
             .some(el => isVisible(el) && /^(安全验证|人机验证|验证码|captcha|security verification)$/i.test(el.innerText.trim()));
-          if (challengeControl || challengePrompt.test(blockingText) || challengeHeading) {
+          if (challengeControl || challengePrompt.test(blockingText) || challengeHeading || explicitChallenge) {
             return { status: 'manual', reason: 'captcha', message: '检测到验证码、安全验证或机器人检测', url };
           }
           if (/权限不足|无权限|试用到期|会员已到期|会员已过期|当前套餐不支持/.test(blockingText)) {
