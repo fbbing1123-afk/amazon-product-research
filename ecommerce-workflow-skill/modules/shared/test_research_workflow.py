@@ -186,6 +186,38 @@ class ResearchWorkflowTests(unittest.TestCase):
         book.close()
         self.assertNotEqual(before, workbook_context(floated))
 
+    def test_empty_source_strings_survive_excel_roundtrip_without_false_change(self):
+        from zipfile import ZipFile
+        from xml.etree import ElementTree as ET
+        book = load_workbook(self.source)
+        book['商品-数据源']['C2'] = ''
+        book.save(self.source)
+        book.close()
+        # 复现WPS保存的显式空字符串，openpyxl再次保存时会将其转为None。
+        with ZipFile(self.source) as archive:
+            parts = {info.filename: archive.read(info.filename) for info in archive.infolist()}
+        namespace = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+        root = ET.fromstring(parts['xl/worksheets/sheet3.xml'])
+        cell = root.find(f'.//{{{namespace}}}c[@r="C2"]')
+        ET.SubElement(ET.SubElement(cell, f'{{{namespace}}}is'), f'{{{namespace}}}t').text = ''
+        parts['xl/worksheets/sheet3.xml'] = ET.tostring(root)
+        with ZipFile(self.source, 'w') as archive:
+            for name, payload in parts.items():
+                archive.writestr(name, payload)
+        book = load_workbook(self.source)
+        self.assertEqual('', book['商品-数据源']['C2'].value)
+        before = workbook_context(self.source)
+        copied = self.root/'roundtrip.xlsx'
+        book.save(copied)
+        self.assertEqual(before, workbook_context(copied))
+        book['商品-数据源']['C2'] = 0
+        book.save(copied)
+        self.assertNotEqual(before, workbook_context(copied))
+        book['商品-数据源']['C2'] = ' '
+        book.save(copied)
+        book.close()
+        self.assertNotEqual(before, workbook_context(copied))
+
     def finalizer(self):
         path = Path(__file__).resolve().parents[2]/'scripts/finalize_delivery.py'
         spec = importlib.util.spec_from_file_location('test_delivery_entry', path)

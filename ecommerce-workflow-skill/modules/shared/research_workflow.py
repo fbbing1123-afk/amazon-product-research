@@ -122,7 +122,8 @@ def workbook_context(path, site=None):
                     # 关键词入口会把原生单元格图片转换为浮动图；图片公式不属于商品业务字段。
                     if cell.data_type == 'f' and 'DISPIMG(' in str(cell.value).upper():
                         continue
-                    if cell.value is not None or link:
+                    # Excel重存会把空字符串转成None，两者均为空白，不应误判商品源被修改。
+                    if cell.value not in (None, '') or link:
                         cells.append((cell.coordinate, str(cell.value) if cell.value is not None else None, link))
         source_digest = hashlib.sha256(json.dumps(cells, ensure_ascii=False).encode('utf-8')).hexdigest()
         selected_site = get_marketplace(site or infer_workbook_site(book)[0]).code
