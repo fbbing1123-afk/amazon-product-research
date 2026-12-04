@@ -30,6 +30,10 @@ def format_report_point(point, kind):
 
 def report_points(analysis, kind):
     """区分没有入选差评和分析后没有具体原因，不能都用斜杠表示。"""
+    if analysis.get('review_availability') == 'no_public_reviews':
+        if any(analysis.get(key) for key in ('advantages','disadvantages')):
+            raise ValueError('无公开评论不能含有优缺点评价')
+        return ['暂无公开评论']
     if analysis[kind]:
         points = analysis[kind]
         if kind == "disadvantages":

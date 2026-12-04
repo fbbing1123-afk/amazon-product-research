@@ -30,7 +30,7 @@ def validate_sources(path, analyses):
     checked = []
     for analysis in analyses:
         packet, result = verify_analysis(analysis)
-        if packet['source_review_count'] <= 0:
+        if packet['source_review_count'] <= 0 and packet.get('review_availability') != 'no_public_reviews':
             raise ValueError(f"{packet['asin']} 原始评论导出为空，不能判定评价完成")
         checked.append(result)
     # 复用合并模块的同一数据契约；只生成期望值，不再写入报告。

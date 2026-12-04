@@ -87,6 +87,9 @@ def json_value(value):
 def read_export(path: Path, asin: str, *, validated_source: dict | None = None) -> dict:
     """只读校验下载表；保留所有原始字段，不擅自筛选评论或补造子体 ASIN。"""
     asin = asin_from_input(asin)
+    if Path(path).suffix.lower() == '.json':
+        from review_research.no_public_reviews import read_evidence
+        return read_evidence(path, asin)
     workbook = load_workbook(path, read_only=True, data_only=True)
     try:
         if '评论信息' in workbook.sheetnames:
@@ -232,6 +235,8 @@ def continue_after_user_check(page) -> bool:
 
 def export_status(payload: dict, success: str) -> str:
     """文件下载完成与翻译数据源就绪分开，空文件不冒充无评论。"""
+    if payload.get('review_availability') == 'no_public_reviews':
+        return 'no_public_reviews'
     if not payload["review_count"]:
         return "empty_export"
     return success if payload["translation"]["complete"] else "incomplete_translation"

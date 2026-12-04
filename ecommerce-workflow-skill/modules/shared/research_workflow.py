@@ -189,17 +189,19 @@ def download_sources(result, directory, expected):
     checked = []
     for asin in expected:
         entry = by_asin[asin]
-        if entry.get('status', 'downloaded') not in {'downloaded', 'imported', 'incomplete_translation'}:
+        if entry.get('status', 'downloaded') not in {'downloaded', 'imported', 'incomplete_translation', 'no_public_reviews'}:
             raise ValueError(f'{asin} 尚未完成下载：{entry.get("status")}')
         path = Path(entry['source_file'])
         path = path if path.is_absolute() else directory / path
         payload = read_export(path, asin)
-        if not payload['review_count']:
+        if entry.get('status') == 'no_public_reviews' and payload.get('review_availability') != 'no_public_reviews':
+            raise ValueError(f'{asin} 没有有效零评论页面证据')
+        if not payload['review_count'] and payload.get('review_availability') != 'no_public_reviews':
             raise ValueError(f'{asin} 评论导出为空，不能当作无差评')
         if entry.get('source_sha256') and entry['source_sha256'] != payload['source_sha256']:
             raise ValueError(f'{asin} 评论源指纹发生变化')
         checked.append({k: payload[k] for k in ('asin', 'source_file', 'source_sha256', 'review_count', 'translation', 'warnings')})
-        for key in ('source', 'download_evidence_file', 'download_evidence_sha256'):
+        for key in ('source', 'download_evidence_file', 'download_evidence_sha256', 'review_availability', 'supporting_files'):
             if key in payload:
                 checked[-1][key] = payload[key]
     return checked
@@ -293,6 +295,8 @@ class Workflow:
             files.update({r['source_file']: r['source_sha256'] for r in sources})
             files.update({r['download_evidence_file']: r['download_evidence_sha256']
                           for r in sources if r.get('download_evidence_file')})
+            for record in sources:
+                files.update(record.get('supporting_files', {}))
             extra['sources'] = sources
         elif stage == 'market_research':
             gates.validate_category_research(path)

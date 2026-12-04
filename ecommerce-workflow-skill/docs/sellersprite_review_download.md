@@ -42,6 +42,18 @@ python modules/review_research/download_sellersprite_reviews.py B0DT8TCBNG --imp
 
 单项下载在商品目录、并发预取在批次下载目录写入`download-events.json`，保留最近200个事件及累计接收/忽略次数、状态、字节数和匿名frame/GUID。没有事件、其它页事件被忽略、取消、匹配完成是不同情况；页面100%不能代替文件完成。摘要不保存网址、文件名或完整协议报文；正常异常退出都会尝试保存，强制结束进程不保证有摘要。事件归属仍按frame/GUID严格核对，记录到事件不等于验收成功。
 
+## 页面明确无公开评论
+
+缺少下载按钮、下载失败、空Excel都不能推断商品没有评论。当前仅支持美国站原生商品页明确显示 `There are 0 customer reviews.` 的证据分支；需要目标网址、页面选中ASIN、商品标题、带时区观察时间、整数0、原生评论区文本及实际PNG和SHA256一致。
+
+```powershell
+python modules/review_research/no_public_reviews.py B0GYC9YXVD --output-dir outputs/no-public-reviews
+```
+
+入口复用明确目标页，稳定核验原生零评论文字并保存JSON/PNG；已有证据不覆盖。用既有 `--import-file` 指向生成的 `no-public-reviews.json`，返回独立 `no_public_reviews` 状态；AI通过调度 `accept` 接回来源阶段。该状态不由普通下载失败自动产生，仍需本批真实证据。
+
+分析包及最终门禁重读证据，并绑定截图指纹；优点、缺点均显示“暂无公开评论”，不生成虚构原评论Excel或源行。该状态表示观察时该目标页没有公开文字评论，不代表没有评分或产品没有缺点。当前未实现其它站点、所有语言文案或无按钮自动分类。
+
 ## 网页原声文件恢复
 
 仅接入卖家精灵网页报告内“评论原声及标签”的原始Excel（`评论信息`与`Note`页），当前用于美国站目标及已识别国家前缀的评论ID；未知格式拒绝，不猜链接。网页报告可能包含其它变体，保留原ASIN和型号，分析明确样本限制。平台附带情绪、痛点等AI字段原样留在源表，但不进入本批优缺点分析提示。

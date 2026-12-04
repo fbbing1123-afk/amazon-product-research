@@ -47,7 +47,7 @@ def digest(value: dict) -> str:
 def make_packet(export: Path, asin: str) -> dict:
     """从原始导出重新读取，不读取旧评论工作表、翻译或痛点缓存。"""
     source = read_export(export, asin)
-    if not {'赞同数', '点赞'}.intersection(source['headers']):
+    if not {'赞同数', '点赞'}.intersection(source['headers']) and source.get('review_availability') != 'no_public_reviews':
         raise ValueError("评论表缺少赞同数列，无法按用户要求排序")
     trusted = [r for r in source["reviews"] if r["verified"] or r["vine"]]
     ordered = sorted(trusted, key=lambda r: (-r["helpful_count"], r["source_row"]))
@@ -68,6 +68,9 @@ def make_packet(export: Path, asin: str) -> dict:
         # 网页来源绑定下载凭证，原Excel不变时也不能替换目标报告证明。
         packet['source_evidence'] = {key:source[key] for key in (
             'source', 'download_evidence_file', 'download_evidence_sha256')}
+    if source.get('review_availability') == 'no_public_reviews':
+        packet['review_availability'] = source['review_availability']
+        packet['source_evidence'] = {'source':source['source'],'supporting_files':source['supporting_files']}
     packet["packet_digest"] = digest(packet)
     return packet
 
@@ -194,6 +197,8 @@ def combine(packet_path: Path, advantages: Path, disadvantages: Path) -> dict:
     output = {"schema": SCHEMA, "asin": packet["asin"], "packet_digest": packet["packet_digest"],
               "source_file": packet["source_file"], "source_sha256": packet["source_sha256"],
               "selected_counts": {k: len(v) for k, v in packet["samples"].items()}, "empty_reasons": {}}
+    if packet.get('review_availability'):
+        output['review_availability'] = packet['review_availability']
     for kind, path in (("advantages", advantages), ("disadvantages", disadvantages)):
         result = json.loads(path.read_text(encoding="utf-8-sig"))
         output[kind] = validate_result(packet, kind, result)
@@ -268,6 +273,9 @@ def fill_workbook(workbook: Path, output: Path, analysis: dict) -> dict:
     if any(analysis.get(key) is not None and analysis[key]!=packet[key] for key in ('packet_digest','source_sha256')):
         raise ValueError('评论源已经变化，不能按旧分析写入')
     analysis={**analysis,'selected_counts':{kind:len(samples) for kind,samples in packet['samples'].items()}}
+    analysis.pop('review_availability', None)
+    if packet.get('review_availability'):
+        analysis['review_availability'] = packet['review_availability']
     with ZipFile(workbook) as source:
         root = ET.fromstring(source.read("xl/workbook.xml"))
         relations = ET.fromstring(source.read("xl/_rels/workbook.xml.rels"))
@@ -329,12 +337,15 @@ def main() -> int:
             if args.output.exists() or args.output.resolve() in protected:
                 raise ValueError("校验结果必须写到新的独立文件")
             args.output.parent.mkdir(parents=True, exist_ok=True)
-            annotated = args.output.with_name(Path(analysis["source_file"]).stem + "_含分析.xlsx")
-            annotation = annotate_export(load_packet(args.packet), analysis, annotated)
-            analysis["annotated_export"] = annotation["output"]
+            annotated = None
+            if analysis.get('review_availability') != 'no_public_reviews':
+                annotated = args.output.with_name(Path(analysis["source_file"]).stem + "_含分析.xlsx")
+                annotation = annotate_export(load_packet(args.packet), analysis, annotated)
+                analysis["annotated_export"] = annotation["output"]
             write_json(args.output, analysis)
             print(args.output)
-            print(annotated)
+            if annotated:
+                print(annotated)
         elif args.command == "annotate":
             print(json.dumps(annotate_export(load_packet(args.packet), analysis, args.output), ensure_ascii=False))
         else:
