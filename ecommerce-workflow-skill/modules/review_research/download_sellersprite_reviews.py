@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections import Counter
+from collections import Counter, deque
 from datetime import date, datetime, timezone
 import hashlib
 import json
@@ -84,11 +84,14 @@ def json_value(value):
     return value.isoformat() if isinstance(value, (date, datetime)) else value
 
 
-def read_export(path: Path, asin: str) -> dict:
+def read_export(path: Path, asin: str, *, validated_source: dict | None = None) -> dict:
     """只读校验下载表；保留所有原始字段，不擅自筛选评论或补造子体 ASIN。"""
     asin = asin_from_input(asin)
     workbook = load_workbook(path, read_only=True, data_only=True)
     try:
+        if '评论信息' in workbook.sheetnames:
+            from review_research.sellersprite_web_export import read_web_export
+            return read_web_export(path, asin, validated_source=validated_source)
         # 导出页签包含下载目标和条数；不能仅凭调用参数给一份无关文件贴上目标 ASIN。
         candidates = [sheet for sheet in workbook if re.fullmatch(
             rf"{re.escape(asin)}-Reviews\(\d+\)", sheet.title, re.I)]
@@ -234,6 +237,50 @@ def export_status(payload: dict, success: str) -> str:
     return success if payload["translation"]["complete"] else "incomplete_translation"
 
 
+class DownloadDiagnostics:
+    """有限保存下载事件归属，不记录网址、文件名、凭据或完整CDP报文。"""
+
+    def __init__(self):
+        self.events = deque(maxlen=200)
+        self.counts = Counter()
+        self.started_at = time.monotonic()
+
+    @staticmethod
+    def identifier(value):
+        return hashlib.sha256(str(value).encode('utf-8')).hexdigest()[:16] if value else None
+
+    def record(self, kind, event, accepted):
+        self.counts[f'{kind}_{"accepted" if accepted else "ignored"}'] += 1
+        item = {'event': kind, 'seconds': round(time.monotonic() - self.started_at, 3),
+                'accepted': bool(accepted), 'guid_hash': self.identifier(event.get('guid'))}
+        if kind == 'begin':
+            item['frame_hash'] = self.identifier(event.get('frameId'))
+        else:
+            state = event.get('state')
+            item['state'] = state if state in ('inProgress', 'completed', 'canceled') else 'unknown'
+            for key in ('receivedBytes', 'totalBytes'):
+                value = event.get(key)
+                if type(value) in (int, float) and math.isfinite(value) and value >= 0:
+                    item[key] = value
+        self.events.append(item)
+
+    def save(self, destination, trackers):
+        try:
+            destination.mkdir(parents=True, exist_ok=True)
+            write_json(destination / 'download-events.json', {
+                'schema': 'download-events.v1', 'counts': dict(self.counts),
+                'events': list(self.events), 'event_limit': self.events.maxlen,
+                'trackers': [{'frame_hash': self.identifier(getattr(t, 'frame_id', None)),
+                              'guid_hash': self.identifier(t.guid), 'started': bool(t.started),
+                              'state': t.state if t.state in ('inProgress', 'completed', 'canceled') else None,
+                              'has_filename': bool(t.filename), 'validation_error': bool(t.error)}
+                             for t in trackers],
+            })
+        except Exception:
+            # 诊断落盘失败不得覆盖原来的业务异常或改变下载行为。
+            print('下载事件摘要未能保存，请保留本次运行日志。', file=sys.stderr, flush=True)
+
+
 class NamedDownload:
     """使用 Chrome 原始文件名落盘，避免 Playwright 的随机编号出现在下载列表。"""
 
@@ -247,6 +294,7 @@ class NamedDownload:
         self.file_path = None
         self.error = None
         self.started = False
+        self.diagnostics = DownloadDiagnostics()
 
     def __enter__(self):
         frame_session = self.page.context.new_cdp_session(self.page)
@@ -268,7 +316,9 @@ class NamedDownload:
 
     def on_begin(self, event: dict) -> None:
         # 只接收本商品页发起的下载；其它标签页的下载事件不能冒充本次结果。
-        if event.get("frameId") != self.frame_id or self.guid is not None:
+        accepted = event.get('frameId') == self.frame_id and self.guid is None and bool(event.get('guid'))
+        self.diagnostics.record('begin', event, accepted)
+        if not accepted:
             return
         filename = event.get("suggestedFilename", "")
         self.guid = event.get("guid")
@@ -279,7 +329,9 @@ class NamedDownload:
         self.filename = filename
 
     def on_progress(self, event: dict) -> None:
-        if self.guid is None or event.get("guid") != self.guid:
+        accepted = self.guid is not None and event.get('guid') == self.guid
+        self.diagnostics.record('progress', event, accepted)
+        if not accepted:
             return
         self.state = event.get("state")
         if event.get("filePath"):
@@ -299,6 +351,7 @@ class NamedDownload:
         return path
 
     def __exit__(self, *args):
+        self.diagnostics.save(self.destination, [self])
         if self.session is not None:
             try:
                 # 未结束的导出保留落盘目录，确认跳转不能把后续文件丢到其它目录。

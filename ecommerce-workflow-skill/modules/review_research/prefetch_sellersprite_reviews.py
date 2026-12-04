@@ -15,7 +15,7 @@ from shared.sellersprite_plugin_login import (
 )
 
 from review_research.download_sellersprite_reviews import (
-    NamedDownload, NeedsUserAction, PANEL, asin_from_input, export_status, now_iso, read_export, write_json,
+    DownloadDiagnostics, NamedDownload, NeedsUserAction, PANEL, asin_from_input, export_status, now_iso, read_export, write_json,
 )
 
 
@@ -27,6 +27,7 @@ class DownloadRouter:
         self.trackers = {}
         self.session = None
         self.log = log
+        self.diagnostics = DownloadDiagnostics()
 
     async def __aenter__(self):
         self.destination.mkdir(parents=True, exist_ok=True)
@@ -56,12 +57,15 @@ class DownloadRouter:
 
     def on_begin(self, event):
         tracker = self.trackers.get(event.get('frameId'))
+        self.diagnostics.record('begin', event, tracker is not None and tracker.guid is None and bool(event.get('guid')))
         if tracker is not None:
             tracker.on_begin(event)
             if tracker.filename and not tracker.filename.upper().startswith(tracker.asin + '-'):
                 tracker.error = '下载文件名与当前分析商品ASIN不一致'
 
     def on_progress(self, event):
+        self.diagnostics.record('progress', event, any(t.guid is not None and t.guid == event.get('guid')
+                                                     for t in self.trackers.values()))
         for tracker in self.trackers.values():
             previous = tracker.state
             tracker.on_progress(event)
@@ -69,6 +73,7 @@ class DownloadRouter:
                 self.log('review_file_completed', asin=tracker.asin)
 
     async def __aexit__(self, *args):
+        self.diagnostics.save(self.destination, self.trackers.values())
         pending = [t.asin for t in self.trackers.values() if getattr(t, 'started', False) and t.state not in ('completed','canceled')]
         try:
             if pending:

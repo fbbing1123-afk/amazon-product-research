@@ -22,6 +22,7 @@ from competitor_analysis.annotate_review_export import HEADERS, annotation_rows,
 from competitor_analysis.populate_basics import competitor_asins
 from competitor_analysis.sellersprite_review_analysis import make_packet, validate_result, MENTION_SCOPE
 from review_research.download_sellersprite_reviews import read_export
+from review_research.sellersprite_web_export import review_link_from_export_id
 
 SHEET_NAME = '评价数据源'
 ASIN_HEADER = '分析商品 ASIN'
@@ -148,7 +149,9 @@ def sheet_xml(headers, records, style_ids):
             if value is None or value == '':
                 continue
             address = f'{get_column_letter(col)}{number}'
-            link = number > 1 and headers[col - 1] == '评论链接'
+            link_target = (value if headers[col - 1] == '评论链接' else
+                           review_link_from_export_id(value) if headers[col - 1] == '评论ID' else None)
+            link = number > 1 and bool(link_target)
             cell = ET.SubElement(row, 'c', {'r': address, 's': str(style_ids[1 if number == 1 else 2 if link else 0])})
             if isinstance(value, bool):
                 cell.set('t', 'b')
@@ -162,7 +165,7 @@ def sheet_xml(headers, records, style_ids):
                 cell.set('t', 'inlineStr')
                 ET.SubElement(ET.SubElement(cell, 'is'), 't', {'xml:space': 'preserve'}).text = str(value)
             if link:
-                links.append((address, value))
+                links.append((address, link_target))
     ET.SubElement(root, 'autoFilter', {'ref': f'A1:{last}'})
     rels = ET.Element('Relationships', {'xmlns': PACKAGE})
     if links:
@@ -239,6 +242,10 @@ def validate_merged(path, headers, records):
                     raise ValueError('原评论文字被误写成公式')
                 if number > 1 and headers[col - 1] == '评论链接' and (not cell.hyperlink or cell.hyperlink.target != value):
                     raise ValueError('合并评论缺少原评论超链接')
+                if number > 1 and headers[col - 1] == '评论ID':
+                    expected_link = review_link_from_export_id(value)
+                    if expected_link and (not cell.hyperlink or cell.hyperlink.target != expected_link):
+                        raise ValueError('网页原声评论ID缺少追溯链接')
     finally:
         book.close()
 

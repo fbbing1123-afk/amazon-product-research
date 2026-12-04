@@ -47,7 +47,7 @@ def digest(value: dict) -> str:
 def make_packet(export: Path, asin: str) -> dict:
     """从原始导出重新读取，不读取旧评论工作表、翻译或痛点缓存。"""
     source = read_export(export, asin)
-    if "赞同数" not in source["headers"]:
+    if not {'赞同数', '点赞'}.intersection(source['headers']):
         raise ValueError("评论表缺少赞同数列，无法按用户要求排序")
     trusted = [r for r in source["reviews"] if r["verified"] or r["vine"]]
     ordered = sorted(trusted, key=lambda r: (-r["helpful_count"], r["source_row"]))
@@ -64,6 +64,10 @@ def make_packet(export: Path, asin: str) -> dict:
         "source_review_count": source["review_count"], "trusted_count": len(trusted),
         "eligible_counts": counts, "samples": samples, "warnings": source["warnings"],
     }
+    if source.get('source') == 'sellersprite_web_original_review_export':
+        # 网页来源绑定下载凭证，原Excel不变时也不能替换目标报告证明。
+        packet['source_evidence'] = {key:source[key] for key in (
+            'source', 'download_evidence_file', 'download_evidence_sha256')}
     packet["packet_digest"] = digest(packet)
     return packet
 

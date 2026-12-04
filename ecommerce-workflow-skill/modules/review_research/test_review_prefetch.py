@@ -110,6 +110,22 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
                 'behavior':'allow','downloadPath':str(Path(folder).resolve()),'eventsEnabled':False})
             self.assertFalse(any(c.args[0]=='Browser.cancelDownload' for c in session.send.call_args_list))
 
+    async def test_router_records_foreign_events_without_accepting_them(self):
+        with tempfile.TemporaryDirectory() as folder:
+            session = Mock(send=AsyncMock(), detach=AsyncMock())
+            browser = Mock(new_browser_cdp_session=AsyncMock(return_value=session))
+            async with DownloadRouter(browser, Path(folder)) as router:
+                frames = Mock(send=AsyncMock(return_value={'frameTree':{'frame':{'id':'one'}}}), detach=AsyncMock())
+                page = Mock(context=Mock(new_cdp_session=AsyncMock(return_value=frames)))
+                tracker = await router.register(page, 'B012345678')
+                router.on_begin({'frameId':'foreign', 'guid':'unrelated', 'url':'https://private.test'})
+                router.on_progress({'guid':'unrelated', 'state':'completed'})
+                self.assertIsNone(tracker.guid)
+                self.assertIsNone(tracker.state)
+            evidence = json.loads((Path(folder) / 'download-events.json').read_text(encoding='utf-8'))
+            self.assertEqual({'begin_ignored':1, 'progress_ignored':1}, evidence['counts'])
+            self.assertIsNone(evidence['trackers'][0]['guid_hash'])
+
     async def test_all_startups_fail_without_blocking_local_work(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

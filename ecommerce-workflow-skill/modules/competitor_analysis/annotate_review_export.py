@@ -188,7 +188,9 @@ def annotate_export(packet, analysis, output: Path):
                     raise ValueError("评论分析表 ZIP 验收失败")
                 if any(checked.read(name) != archive.read(name) for name in archive.namelist() if name not in updates):
                     raise ValueError("评论分析表修改了非目标部件")
-            reread = read_export(staged, packet["asin"])
+            reread = (read_export(staged, packet['asin'], validated_source=source)
+                      if source.get('source') == 'sellersprite_web_original_review_export'
+                      else read_export(staged, packet['asin']))
             if reread["headers"] != source["headers"] + HEADERS:
                 raise ValueError("新增分析列表头验收失败")
             for original_review, annotated in zip(source["reviews"], reread["reviews"]):

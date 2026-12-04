@@ -199,6 +199,9 @@ def download_sources(result, directory, expected):
         if entry.get('source_sha256') and entry['source_sha256'] != payload['source_sha256']:
             raise ValueError(f'{asin} 评论源指纹发生变化')
         checked.append({k: payload[k] for k in ('asin', 'source_file', 'source_sha256', 'review_count', 'translation', 'warnings')})
+        for key in ('source', 'download_evidence_file', 'download_evidence_sha256'):
+            if key in payload:
+                checked[-1][key] = payload[key]
     return checked
 
 
@@ -288,6 +291,8 @@ class Workflow:
         elif stage == 'review_download':
             sources = download_sources(result, self.directory, context['competitor_asins'])
             files.update({r['source_file']: r['source_sha256'] for r in sources})
+            files.update({r['download_evidence_file']: r['download_evidence_sha256']
+                          for r in sources if r.get('download_evidence_file')})
             extra['sources'] = sources
         elif stage == 'market_research':
             gates.validate_category_research(path)

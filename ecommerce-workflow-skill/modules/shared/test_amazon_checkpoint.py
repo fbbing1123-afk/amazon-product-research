@@ -303,7 +303,9 @@ class SyncTests(unittest.TestCase):
 
     def test_sync_unfinished_export_keeps_original_download_destination(self):
         from review_research.download_sellersprite_reviews import NamedDownload
-        download = NamedDownload(Mock(), Path('fixture-downloads'))
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        download = NamedDownload(Mock(), Path(folder.name))
         download.session = Mock()
         download.started = True
         download.state = 'inProgress'

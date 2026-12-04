@@ -1,13 +1,14 @@
 """验证评论源文件归属、数量、原始空值及异常记录，避免分析错用数据。"""
 
 from pathlib import Path
+import json
 import tempfile
 import unittest
 from unittest.mock import Mock
 
 from openpyxl import Workbook
 
-from .download_sellersprite_reviews import NamedDownload, asin_from_input, continue_after_user_check, export_status, read_export
+from .download_sellersprite_reviews import DownloadDiagnostics, NamedDownload, asin_from_input, continue_after_user_check, export_status, read_export
 
 
 class SellerSpriteExportTests(unittest.TestCase):
@@ -168,6 +169,36 @@ class SellerSpriteExportTests(unittest.TestCase):
         })
         session.send.assert_called_with("Browser.setDownloadBehavior", {"behavior": "default", "eventsEnabled": False})
         session.detach.assert_called_once()
+        evidence = json.loads((Path(self.directory.name) / 'download-events.json').read_text(encoding='utf-8'))
+        self.assertEqual({}, evidence['counts'])
+        self.assertFalse(evidence['trackers'][0]['started'])
+
+    def test_event_diagnostics_keep_attribution_without_sensitive_payload(self):
+        download = NamedDownload(Mock(), Path(self.directory.name))
+        download.frame_id = 'private-frame'
+        download.on_begin({'frameId':'foreign-frame', 'guid':'foreign-guid', 'url':'https://private.test/?token=secret'})
+        download.on_begin({'frameId':'private-frame', 'guid':'private-guid', 'suggestedFilename':'reviews.xlsx'})
+        download.on_progress({'guid':'foreign-guid', 'state':'completed'})
+        download.on_progress({'guid':'private-guid', 'state':'canceled', 'receivedBytes':12, 'totalBytes':30})
+        download.diagnostics.save(download.destination, [download])
+        content = (download.destination / 'download-events.json').read_text(encoding='utf-8')
+        evidence = json.loads(content)
+        self.assertEqual({'begin_ignored':1, 'begin_accepted':1, 'progress_ignored':1, 'progress_accepted':1}, evidence['counts'])
+        self.assertEqual('canceled', evidence['trackers'][0]['state'])
+        self.assertEqual(12, evidence['events'][-1]['receivedBytes'])
+        for private in ('private-frame', 'private-guid', 'foreign-guid', 'private.test', 'secret', 'reviews.xlsx'):
+            self.assertNotIn(private, content)
+
+    def test_diagnostic_buffer_is_bounded_and_does_not_hide_errors(self):
+        diagnostic = DownloadDiagnostics()
+        for _ in range(1000):
+            diagnostic.record('progress', {'guid':'x', 'state':'inProgress'}, False)
+        self.assertEqual(200, len(diagnostic.events))
+        self.assertEqual(1000, diagnostic.counts['progress_ignored'])
+        blocker = Path(self.directory.name) / 'file'
+        blocker.write_text('not a directory')
+        # 只读/路径故障不得把业务异常改成诊断异常。
+        diagnostic.save(blocker, [])
 
 
 if __name__ == "__main__":
