@@ -111,6 +111,34 @@ class PluginLoginTests(unittest.TestCase):
         self.assertEqual(self.counts()['opens'], 1)
         self.assertEqual(self.counts()['submits'], 1)
 
+    def test_web_account_sync_without_password_form(self):
+        self.load(saved=False)
+        self.page.evaluate('''() => {
+          const button=document.createElement('button');button.id='web-sync';
+          button.innerText='同步网页端账号';button.style.display='none';button.onclick=submitLogin;
+          root.append(button);
+          window.switchAccount=()=>{switches++;document.querySelector('#qr').style.display='none';
+            button.style.display='block';};
+          const foreign=document.createElement('button');foreign.innerText='同步网页端账号';
+          foreign.onclick=()=>wrong++;document.body.append(foreign);
+        }''')
+        logs=Mock()
+        result=ensure_sellersprite_plugin_login(self.page,PANEL,log=logs)
+        self.assertEqual(result,{'status':'restored','submitted':True})
+        self.assertEqual(self.counts(),dict(submits=1,opens=1,switches=1,wrong=0,exports=0))
+        self.assertEqual(self.page.locator('#secret').input_value(),'')
+        self.assertTrue(any(call.args[0]=='plugin_login_sync' for call in logs.call_args_list))
+
+    def test_web_account_sync_timeout_does_not_repeat_submission(self):
+        self.load('hang',saved=False)
+        self.page.evaluate('''() => {
+          const button=document.createElement('button');button.innerText='同步网页端账号';
+          button.onclick=submitLogin;root.append(button);
+        }''')
+        with self.assertRaisesRegex(SellerspriteLoginRequired,'超时'):
+            ensure_sellersprite_plugin_login(self.page,PANEL,timeout=0.8)
+        self.assertEqual(self.counts()['submits'],1)
+
     def test_category_panel_uses_same_recovery(self):
         html = fixture().replace('seller-sprite-extension-quick-view-listing', 'seller-sprite-best-sellers-box')
         self.context.route('**/*', lambda route: route.fulfill(content_type='text/html; charset=utf-8', body=html))
@@ -162,8 +190,11 @@ class PluginLoginTests(unittest.TestCase):
 
     def test_timeout_does_not_repeat_submit(self):
         self.load('hang')
+        # 此用例验证提交后不重发，先完成夹具填充，避免机器繁忙时测成填充超时。
+        self.page.evaluate('openLogin();switchAccount()')
+        self.page.wait_for_function("!!document.querySelector('#secret').value")
         with self.assertRaisesRegex(SellerspriteLoginRequired, '超时'):
-            ensure_sellersprite_plugin_login(self.page, PANEL, timeout=0.9)
+            ensure_sellersprite_plugin_login(self.page, PANEL, timeout=2)
         self.assertEqual(self.counts()['submits'], 1)
 
     def test_wrong_product_after_login_is_not_read_or_reentered(self):

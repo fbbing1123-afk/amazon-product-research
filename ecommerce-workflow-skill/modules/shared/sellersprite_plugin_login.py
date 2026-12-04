@@ -49,6 +49,8 @@ PROBE = r'''selector => {
   // 只返回是否填充，不把账号、密码、Cookie或表单内容传出浏览器。
   return {panel: !!panel && visible(panel), dialog,
     required: expired.length > 0, entry: entry ? entry[0] : selector, challenge,
+    sync_available: !!root && [...root.querySelectorAll('button')]
+      .some(e => visible(e) && !e.disabled && /同步网页端账号/.test(e.innerText)),
     filled: !!password && password.value.length > 0 && !!account && account.value.trim().length > 0,
     rejected: dialog && /账号或密码错误|用户名或密码错误|密码不正确|密码错误|账号不存在|登录失败|账户.{0,3}冻结|账号.{0,3}禁用/.test(text + alerts)};
 }'''
@@ -85,10 +87,10 @@ def _actions(timeout):
         if state['dialog'] and not switched:
             yield 'account'
             switched = True
-        elif state['dialog'] and switched and state['filled'] and not submitted:
+        elif state['dialog'] and switched and (state['filled'] or state.get('sync_available')) and not submitted:
             # 标记后只点击一次，服务器拒绝或加载超时都不能重复发送登录请求。
             submitted = True
-            yield 'submit'
+            yield 'submit' if state['filled'] else 'sync'
         elif state['required'] and not state['dialog'] and not opened:
             yield ('open', state['entry'])
             opened = True
@@ -98,7 +100,7 @@ def _actions(timeout):
 
 
 def _emit(log, action):
-    messages = {'open': '打开插件登录', 'account': '切换账号登录',
+    messages = {'open': '打开插件登录', 'account': '切换账号登录', 'sync': '同步网页端已登录账号',
                 'submit': '提交浏览器已填充的登录表单', 'restored': '插件登录已恢复'}
     if action not in messages:
         return
@@ -115,6 +117,8 @@ def _control(page, panel_selector, action):
     root = page.locator(LOGIN_ROOT)
     if action == 'account':
         return root.get_by_text('账号登录', exact=True)
+    if action == 'sync':
+        return root.get_by_text('同步网页端账号', exact=True)
     return root.get_by_role('button', name='立即登录', exact=True)
 
 

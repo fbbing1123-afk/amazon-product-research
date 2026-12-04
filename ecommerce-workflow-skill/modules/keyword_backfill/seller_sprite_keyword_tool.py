@@ -1036,7 +1036,8 @@ def wait_for_export_ready_playwright(page: Any, pattern: re.Pattern[str], timeou
 
 def find_matching_download_url(page: Any, pattern: re.Pattern[str]) -> str | None:
     urls: list[str] = []
-    for locator, attr in ((page.locator("input[data-item-url]"), "data-item-url"), (page.locator("a.download-excel[href]"), "href")):
+    # 新版下载链接可能不再带download-excel类，仍须精确匹配本批导出文件名。
+    for locator, attr in ((page.locator("input[data-item-url]"), "data-item-url"), (page.locator("a[href]"), "href")):
         for index in range(locator.count()):
             href = first_attribute(locator.nth(index), attr)
             if href and pattern.search(unquote(href)):

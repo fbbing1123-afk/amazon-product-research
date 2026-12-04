@@ -701,7 +701,7 @@ def open_first_row_monthly_drawer(page, keyword: str | None = None) -> None:
           const table = row.closest('.el-table') || row.closest('table') || document;
           const headerRows = [...table.querySelectorAll('thead tr')].filter(isVisible);
           const headerCells = headerRows.length ? [...headerRows[0].querySelectorAll('th,td')].map(cell => normalize(cell.innerText || cell.textContent)) : [];
-          const monthlyIndex = headerCells.findIndex(text => /月搜索量|月搜索|搜索量/.test(text) && !/周|Google|谷歌|购买|购买率|排名|ABA|竞价|PPC/i.test(text));
+          const monthlyIndex = headerCells.findIndex(text => /月搜索量|搜索量/.test(text) && !/趋势|周|Google|谷歌|购买|购买率|排名|ABA|竞价|PPC/i.test(text));
           const trendIndex = headerCells.findIndex(text => /月搜索趋势|搜索趋势|趋势/.test(text) && !/Google|谷歌|购买|购买率|排名|ABA|竞价|PPC/i.test(text));
           const actionIndex = headerCells.findIndex(text => /操作|分析/.test(text));
           const cells = [...row.querySelectorAll('td,th')].filter(isVisible);

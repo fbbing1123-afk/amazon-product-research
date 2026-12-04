@@ -115,7 +115,7 @@ class PageRecoveryTests(unittest.TestCase):
 
     def show_split_table(self, header='月搜索量'):
         self.show(f'''<div class="el-table"><div class="el-table__header-wrapper">
-            <table><thead><tr><th>关键词</th><th>销量</th><th>{header}</th></tr></thead></table></div>
+            <table><thead><tr><th>关键词</th><th>月搜索趋势</th><th>{header}</th></tr></thead></table></div>
             <div class="el-table__body-wrapper"><table><tbody>
             <tr><td>flower press</td><td><button onclick="window.wrong=true">999</button></td>
                 <td><button onclick="window.wrong=true">456</button></td></tr>
