@@ -72,5 +72,9 @@ def insert_rows_preserving_merges(ws, insert_at: int, amount: int, template_row:
     # 合并过程会重建边缘单元格，最后恢复其原样式。
     for (row, col), style in shifted_styles.items():
         ws.cell(row, col)._style = copy(style)
+    # openpyxl移动单元格时不会同步超链接的ref；保存后旧坐标会串到其它类目。
+    for cell in ws._cells.values():
+        if cell.hyperlink is not None:
+            cell.hyperlink.ref = cell.coordinate
     for drawing in list(ws._images) + list(ws._charts):
         drawing.anchor = shift_anchor_for_insert(drawing.anchor, insert_at, amount)

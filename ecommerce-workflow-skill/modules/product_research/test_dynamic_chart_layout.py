@@ -89,6 +89,28 @@ class DynamicChartLayoutTests(unittest.TestCase):
         self.assertEqual(36, ws.row_dimensions[15].height)
         self.assertIn("G26:I26", ws.merged_cells)
 
+    def test_category_hyperlinks_follow_cells_through_two_insertions_and_save(self):
+        wb = self.fixture()
+        ws = wb.active
+        # 两条相邻类目在扩行后必须仍与各自节点一一对应。
+        expected = {'E10': 'https://www.amazon.com/gp/bestsellers/home-garden/3744621',
+                    'E11': 'https://www.amazon.com/gp/bestsellers/home-garden/3744381'}
+        for address, url in expected.items():
+            ws[address] = url.rsplit('/', 1)[-1]
+            ws[address].hyperlink = url
+        insert_rows_preserving_merges(ws, 8, 3, 7)
+        insert_rows_preserving_merges(ws, 13, 2, 12)
+        path = self.save(wb, 'links.xlsx')
+        loaded = load_workbook(path)
+        self.addCleanup(loaded.close)
+        for original, url in expected.items():
+            cell = loaded.active[f'E{int(original[1:]) + 5}']
+            self.assertEqual(url, cell.hyperlink.target)
+            self.assertEqual(cell.coordinate, cell.hyperlink.ref)
+            self.assertEqual(url.rsplit('/', 1)[-1], cell.value)
+        self.assertIsNone(loaded.active['E10'].hyperlink)
+        self.assertIsNone(loaded.active['E11'].hyperlink)
+
     def test_string_one_cell_and_two_cell_anchors_move_after_reload(self):
         wb = self.fixture()
         for anchor in ("B21", OneCellAnchor(_from=AnchorMarker(col=1, row=21)),

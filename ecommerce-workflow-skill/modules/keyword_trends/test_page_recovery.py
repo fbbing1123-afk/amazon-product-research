@@ -77,6 +77,23 @@ class PageRecoveryTests(unittest.TestCase):
         self.assertFalse(result['recovered'])
         self.assertIsNone(self.page.evaluate('window.clicked'))
 
+    def test_keyword_row_accepts_normalized_visible_text(self):
+        self.show('<table><tbody><tr><td>ＳＱＵＩＳＨＹ&nbsp; storage\u200b  organizer</td><td>123</td></tr></tbody></table>')
+        result = runner.wait_first_row_ready(self.page, 'squishy storage organizer', timeout_ms=1000)
+        self.assertTrue(result['hasKeyword'])
+
+    def test_refresh_grace_keeps_one_start_time_across_polls(self):
+        page = unittest.mock.Mock()
+        observed = []
+        def evaluate(_script, values):
+            observed.append(values['startedAt'])
+            return {'ready': len(observed) == 3}
+        page.evaluate.side_effect = evaluate
+        with patch.object(runner, 'wait_loading_gone'), patch.object(runner, 'sleep'), \
+             patch.object(runner.time, 'time', side_effect=[100,101,104,108]):
+            self.assertTrue(runner.wait_first_row_ready(page, 'query')['ready'])
+        self.assertEqual([100000,100000,100000], observed)
+
 
 class PreflightClassificationTests(unittest.TestCase):
     def test_errors_keep_original_type_and_exit_code(self):

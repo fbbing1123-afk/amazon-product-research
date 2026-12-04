@@ -592,6 +592,8 @@ def first_visible_row_text(page) -> str:
 
 def wait_first_row_ready(page, keyword: str, previous_row_text: str = "", timeout_ms: int = 45000) -> dict[str, Any]:
     started = time.monotonic()
+    # 页面刷新宽限与本轮等待共用固定起点，不能在每次轮询时重新开始计时。
+    started_at_ms = int(time.time() * 1000)
     last_state: dict[str, Any] = {}
     while (time.monotonic() - started) * 1000 < timeout_ms:
         try:
@@ -609,8 +611,9 @@ def wait_first_row_ready(page, keyword: str, previous_row_text: str = "", timeou
               const rows = [...document.querySelectorAll('tbody tr')].filter(isVisible);
               const row = rows[0];
               if (!row) return { ready: false, reason: 'no-row' };
+              const normalize = text => String(text || '').normalize('NFKC').replace(/[\\u200B-\\u200D\\uFEFF]/g, '').replace(/\\s+/g, ' ').trim().toLowerCase();
               const rowText = (row.textContent || '').replace(/\\s+/g, ' ').trim();
-              const hasKeyword = !keyword || rowText.toLowerCase().includes(String(keyword).toLowerCase());
+              const hasKeyword = !keyword || normalize(rowText).includes(normalize(keyword));
               const rowChanged = !!previousRowText && rowText !== previousRowText;
               const numericCells = [...row.querySelectorAll('td span, td a, td div')]
                 .filter(el => isVisible(el))
@@ -621,7 +624,7 @@ def wait_first_row_ready(page, keyword: str, previous_row_text: str = "", timeou
               const ready = hasReadableResult && (hasKeyword || rowChanged || waitedLongEnoughForRefresh);
               return { ready, reason: numericCells.length ? 'ready-with-number' : 'ready-without-monthly-number', rowText, rowChanged, hasKeyword, waitedLongEnoughForRefresh, numericCells };
             }""",
-            {"keyword": keyword, "previousRowText": previous_row_text, "startedAt": int(time.time() * 1000)},
+            {"keyword": keyword, "previousRowText": previous_row_text, "startedAt": started_at_ms},
         )
         if last_state.get("ready"):
             return last_state
