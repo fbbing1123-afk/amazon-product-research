@@ -9,6 +9,7 @@ from openpyxl import Workbook, load_workbook
 from PIL import Image
 from review_research.download_sellersprite_reviews import read_export, export_status
 from review_research.no_public_reviews import SOURCE
+from review_research.missing_review_entry import save_notice
 from competitor_analysis.sellersprite_review_analysis import make_packet, combine
 from competitor_analysis.merge_review_sources import merge_sources, verify_analysis
 from competitor_analysis.review_mentions import report_points
@@ -95,6 +96,31 @@ class NoPublicReviewsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'零评论页面证据'):
             download_sources({'sources':[{'asin':self.asin,'status':'no_public_reviews',
                                          'source_file':str(source)}]},self.root,[self.asin])
+
+    def test_missing_download_entry_uses_user_label_without_native_zero_proof(self):
+        record=save_notice(self.asin,f'https://www.amazon.com/dp/{self.asin}',self.root/'no-entry')
+        self.path=Path(record['source_file'])
+        source=read_export(self.path,self.asin)
+        self.assertEqual('no_download_entry',export_status(source,'imported'))
+        self.assertEqual({},source['supporting_files'])
+        self.assertNotIn('declared_count',json.loads(self.path.read_text(encoding='utf-8')))
+        self.assertEqual(1,len(download_sources({'sources':[record]},self.root,[self.asin])))
+        analysis=self.analysis()
+        self.assertEqual(['无评论'],report_points(analysis,'advantages'))
+        self.assertEqual(['无评论'],report_points(analysis,'disadvantages'))
+        book=Workbook();sheet=book.active;sheet.title='测试-竞品分析'
+        sheet['A1']=self.asin;sheet['A2']='详情页链接'
+        sheet['C2']=f'https://www.amazon.com/dp/{self.asin}'
+        sheet['A3']='优点';sheet['C3']='无评论';sheet['A4']='缺点';sheet['C4']='无评论'
+        original=self.root/'original.xlsx';book.save(original);book.close()
+        output=self.root/'merged.xlsx';merge_sources(original,output,[analysis])
+        self.assertEqual({'products':1,'reviews':0,'sources':1},validate_sources(output,[analysis]))
+        data=json.loads(self.path.read_text(encoding='utf-8'))
+        for changes in ({'plugin_ready':False},{'plugin_asin':'B087654321'},{'entry_count':1},
+                        {'entry_count':False}):
+            with self.subTest(changes=changes):
+                self.path.write_text(json.dumps({**data,**changes}),encoding='utf-8')
+                with self.assertRaises(ValueError):read_export(self.path,self.asin)
 
 
 if __name__=='__main__':unittest.main()

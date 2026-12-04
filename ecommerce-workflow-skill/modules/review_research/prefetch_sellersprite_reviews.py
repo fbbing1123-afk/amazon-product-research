@@ -150,22 +150,28 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
             await page.bring_to_front()
             panel = await check_product(page, asin, postal_code, log=log)
             button = panel.get_by_text('评论下载', exact=True)
-            await button.wait_for(state='visible', timeout=15000)
-            if await button.count() != 1:
-                raise ValueError('评论下载入口不唯一')
-            await button.hover(timeout=10000)
-            translate = page.get_by_role('checkbox', name='翻译标题和内容', exact=True)
-            label = page.get_by_text('翻译标题和内容', exact=True)
-            await label.wait_for(state='visible', timeout=10000)
-            if not await translate.is_checked():
-                await label.click(timeout=10000)
-            if not await translate.is_checked():
-                raise ValueError('翻译标题和内容未勾选')
-            tracker = await router.register(page, asin)
-            await button.click(timeout=10000)
-            tracker.started = True
-            began = time.monotonic()
-            log('review_started', asin=asin)
+            no_entry = None
+            if await button.count() == 0:
+                from review_research.missing_review_entry import save_notice
+                no_entry = save_notice(asin, page.url, run_dir / asin)
+            else:
+                await button.wait_for(state='visible', timeout=15000)
+                if await button.count() != 1:
+                    raise ValueError('评论下载入口不唯一')
+                await button.hover(timeout=10000)
+                translate = page.get_by_role('checkbox', name='翻译标题和内容', exact=True)
+                label = page.get_by_text('翻译标题和内容', exact=True)
+                await label.wait_for(state='visible', timeout=10000)
+                if not await translate.is_checked():
+                    await label.click(timeout=10000)
+                if not await translate.is_checked():
+                    raise ValueError('翻译标题和内容未勾选')
+                tracker = await router.register(page, asin)
+                await button.click(timeout=10000)
+                tracker.started = True
+                began = time.monotonic()
+                log('review_started', asin=asin)
+            # 无下载入口也是已完成的正常结果，本地工作无需继续等待导出启动。
             started_event.set()
             if collect_facts:
                 try:
@@ -180,6 +186,10 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
                 if on_prepared:
                     on_prepared(asin, facts)
                     prepared = True
+            if no_entry is not None:
+                complete = True
+                log('review_no_download_entry', asin=asin)
+                return no_entry
         # 下载/翻译期间释放前台操作锁；截图可以使用其它页，当前商品页保留。
         deadline, last_progress, last_heartbeat = began + timeout, '', began
         last_activity = began

@@ -189,14 +189,16 @@ def download_sources(result, directory, expected):
     checked = []
     for asin in expected:
         entry = by_asin[asin]
-        if entry.get('status', 'downloaded') not in {'downloaded', 'imported', 'incomplete_translation', 'no_public_reviews'}:
+        if entry.get('status', 'downloaded') not in {'downloaded', 'imported', 'incomplete_translation', 'no_public_reviews', 'no_download_entry'}:
             raise ValueError(f'{asin} 尚未完成下载：{entry.get("status")}')
         path = Path(entry['source_file'])
         path = path if path.is_absolute() else directory / path
         payload = read_export(path, asin)
         if entry.get('status') == 'no_public_reviews' and payload.get('review_availability') != 'no_public_reviews':
             raise ValueError(f'{asin} 没有有效零评论页面证据')
-        if not payload['review_count'] and payload.get('review_availability') != 'no_public_reviews':
+        if entry.get('status') == 'no_download_entry' and payload.get('review_availability') != 'no_download_entry':
+            raise ValueError(f'{asin} 没有有效插件无评论下载入口记录')
+        if not payload['review_count'] and payload.get('review_availability') not in ('no_public_reviews', 'no_download_entry'):
             raise ValueError(f'{asin} 评论导出为空，不能当作无差评')
         if entry.get('source_sha256') and entry['source_sha256'] != payload['source_sha256']:
             raise ValueError(f'{asin} 评论源指纹发生变化')

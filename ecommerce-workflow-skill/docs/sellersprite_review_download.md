@@ -42,9 +42,15 @@ python modules/review_research/download_sellersprite_reviews.py B0DT8TCBNG --imp
 
 单项下载在商品目录、并发预取在批次下载目录写入`download-events.json`，保留最近200个事件及累计接收/忽略次数、状态、字节数和匿名frame/GUID。没有事件、其它页事件被忽略、取消、匹配完成是不同情况；页面100%不能代替文件完成。摘要不保存网址、文件名或完整协议报文；正常异常退出都会尝试保存，强制结束进程不保证有摘要。事件归属仍按frame/GUID严格核对，记录到事件不等于验收成功。
 
-## 页面明确无公开评论
+## 插件没有评论下载入口
 
-缺少下载按钮、下载失败、空Excel都不能推断商品没有评论。当前仅支持美国站原生商品页明确显示 `There are 0 customer reviews.` 的证据分支；需要目标网址、页面选中ASIN、商品标题、带时区观察时间、整数0、原生评论区文本及实际PNG和SHA256一致。
+按用户当前约定：核对目标商品、邮编及插件登录正常后，插件没有“评论下载”按钮时直接按“无评论”继续下一款，不再额外打开原生评论区、截图取证或询问是否更换商品。同步下载及并发预取均适用；预取仍采集该款基础数据与主图。
+
+自动保存轻量 `no-review-download-entry.json`，内部状态 `no_download_entry` 记录实际原因是插件无入口，不声称已核实Amazon公开评论数量。分析包、调度和最终验收接受该来源，优缺点均显示“无评论”，不造评论源行。插件未加载、未登录、错ASIN及已启动下载后失败仍按原故障恢复处理。
+
+## 页面明确无公开评论（可选旧取证入口）
+
+此入口仅供用户明确要求核实原生零评论或复用已有证据，不再作为无下载按钮时的必经步骤。当前仅支持美国站原生商品页明确显示 `There are 0 customer reviews.` 的证据分支；需要目标网址、页面选中ASIN、商品标题、带时区观察时间、整数0、原生评论区文本及实际PNG和SHA256一致。
 
 ```powershell
 python modules/review_research/no_public_reviews.py B0GYC9YXVD --output-dir outputs/no-public-reviews
@@ -79,9 +85,9 @@ python modules/review_research/no_public_reviews.py B0GYC9YXVD --output-dir outp
 
 正常的 Excel 下载仍会出现在浏览器下载记录中。以前由旧脚本产生的随机编号条目是已有记录，不会随升级自动删除。若同时运行其它会设置下载方式的自动化脚本，可能互相影响，应按顺序运行。
 
-翻译选项会在插件中保持勾选，这是用户要求的设置。脚本不自动切换翻译渠道，也不补写翻译。校验发现翻译列缺失或有原文却没有译文时，标为 `incomplete_translation`，保留文件并返回非零状态。
+翻译选项保持勾选；脚本不自动切换翻译渠道，也不补写原始翻译列。用户确认译文缺失是正常现象，原文有效即可继续中文分析：新下载和导入照常返回成功，`translation.complete`等字段仅保留实际情况，不因缺译返回非零、重下载、切换网页来源或要求用户处理。旧检查点的 `incomplete_translation` 状态继续兼容接收，不当作失败或待补项。
 
-`downloaded` 表示该次导出已落盘且格式、数量和翻译完整；`imported` 表示本地文件通过同样校验；`empty_export` 不代表商品确实没有评论；`failed` 记录具体原因。这些状态不等于抓到了 Amazon 所有评论，也不等于评价分析完成。
+`downloaded` 表示该次导出已落盘且格式、数量通过校验；`imported` 表示本地文件通过同样校验，两者不要求译文齐全。`no_download_entry` 按上述用户约定显示“无评论”；`empty_export` 不代表商品确实没有评论；`failed` 记录具体原因。这些状态不等于抓到了Amazon所有评论，也不等于有评论商品的评价分析已完成。
 
 ## ASIN、空值和评价口径
 

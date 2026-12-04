@@ -88,6 +88,9 @@ def read_export(path: Path, asin: str, *, validated_source: dict | None = None) 
     """只读校验下载表；保留所有原始字段，不擅自筛选评论或补造子体 ASIN。"""
     asin = asin_from_input(asin)
     if Path(path).suffix.lower() == '.json':
+        from review_research.missing_review_entry import SOURCE, read_notice
+        if json.loads(Path(path).read_text(encoding='utf-8-sig')).get('source') == SOURCE:
+            return read_notice(path, asin)
         from review_research.no_public_reviews import read_evidence
         return read_evidence(path, asin)
     workbook = load_workbook(path, read_only=True, data_only=True)
@@ -166,7 +169,7 @@ def read_export(path: Path, asin: str, *, validated_source: dict | None = None) 
         translation["complete"] = (translation["columns_present"] and not translation["missing_title_rows"]
                                    and not translation["missing_body_rows"])
         if not translation["complete"]:
-            warnings.append("翻译列缺失或部分翻译为空，原文件已保留，尚不能作为翻译完整的数据源")
+            warnings.append("部分译文为空，原文件保持不变，按评论原文继续分析，无需补下载。")
         return {
             "schema": "sellersprite-reviews.v1", "asin": asin, "site": "US",
             "source_sheet": sheet.title,
@@ -234,12 +237,12 @@ def continue_after_user_check(page) -> bool:
 
 
 def export_status(payload: dict, success: str) -> str:
-    """文件下载完成与翻译数据源就绪分开，空文件不冒充无评论。"""
-    if payload.get('review_availability') == 'no_public_reviews':
-        return 'no_public_reviews'
+    """译文为空不影响原文分析；保留翻译信息，普通空文件仍单独处理。"""
+    if payload.get('review_availability') in ('no_public_reviews', 'no_download_entry'):
+        return payload['review_availability']
     if not payload["review_count"]:
         return "empty_export"
-    return success if payload["translation"]["complete"] else "incomplete_translation"
+    return success
 
 
 class DownloadDiagnostics:
@@ -383,6 +386,9 @@ def download_one(page, asin: str, destination: Path, timeout: float, postal_code
     check_product(page, asin, postal_code)
     panel = page.locator(PANEL)
     button = panel.get_by_text("评论下载", exact=True)
+    if button.count() == 0:
+        from review_research.missing_review_entry import save_notice
+        return save_notice(asin, page.url, destination)
     button.wait_for(state="visible", timeout=15_000)
     if button.count() != 1:
         raise ValueError("评论下载入口不唯一，停止以免误点")
@@ -512,7 +518,9 @@ def main() -> int:
     manifest["finished_at"] = now_iso()
     write_json(manifest_path, manifest)
     print(f"结果清单：{manifest_path}", flush=True)
-    return 0 if all(item["status"] in {"downloaded", "imported"} for item in manifest["products"]) else 1
+    return 0 if all(item["status"] in {"downloaded", "imported", "incomplete_translation",
+                                       "no_public_reviews", "no_download_entry"}
+                    for item in manifest["products"]) else 1
 
 
 if __name__ == "__main__":

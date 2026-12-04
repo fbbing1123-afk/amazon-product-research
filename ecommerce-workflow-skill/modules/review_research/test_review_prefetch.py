@@ -14,6 +14,35 @@ from review_research.download_sellersprite_reviews import NeedsUserAction
 
 
 class RouterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_no_download_entry_counts_as_completed_and_keeps_basics(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);source=root/'input.xlsx';source.write_bytes(b'fixture')
+            asin='B012345678'
+            args=SimpleNamespace(workbook=source,output_dir=root/'out',cdp='fixture',max_downloads=2,
+                                 download_timeout=1,postal_code='10001',skip_metrics=False,skip_categories=True)
+            manager=AsyncMock()
+            manager.__aenter__.return_value=Mock(chromium=Mock(connect_over_cdp=AsyncMock(
+                return_value=Mock(contexts=[Mock()]))))
+            async def absent(*args,**kwargs):
+                kwargs['on_prepared'](asin,{'asin':asin,'status':'complete','main_image':{'status':'ok'},
+                    'fields':{k:{'value':1} for k in ('monthly_sales','price','listed_at')}})
+                return {'asin':asin,'status':'no_download_entry','review_count':0}
+            with ExitStack() as stack:
+                for name,value in {
+                    'read_plan':Mock(return_value=([asin],[],True)),
+                    'source_candidates':Mock(return_value={asin:{}}),
+                    'async_playwright':Mock(return_value=manager),'DownloadRouter':Mock(return_value=AsyncMock()),
+                    'prefetch_one':AsyncMock(side_effect=absent),
+                    'refresh_summary':Mock(return_value={'sample_count':1,'output':str(root/'metrics.xlsx')}),
+                    'refresh_basic_cells':Mock(return_value={'output':str(root/'basics.xlsx')}),
+                    'refresh_product_images':Mock(return_value={'output':str(root/'images.xlsx')})}.items():
+                    stack.enter_context(patch('scripts.run_review_prefetch.'+name,value))
+                self.assertEqual(0,await asyncio.wait_for(execute(args),3))
+            manifest=json.loads(next((root/'out').glob('*/manifest.json')).read_text(encoding='utf-8'))
+            self.assertEqual('completed',manifest['status'])
+            self.assertEqual([],manifest['remaining_asins'])
+            self.assertIn(asin,manifest['products'])
+
     async def test_completed_download_keeps_page_when_same_page_evidence_is_incomplete(self):
         with tempfile.TemporaryDirectory() as folder:
             page = Mock(url='https://www.amazon.com/dp/B012345678', bring_to_front=AsyncMock(),

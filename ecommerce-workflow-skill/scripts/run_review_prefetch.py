@@ -221,10 +221,10 @@ async def execute(args):
         except Exception as error:
             manifest['errors'].append(str(error))
     reviews_ok = len(manifest['reviews']) == len(asins) and all(
-        r['status'] in ('downloaded', 'incomplete_translation') for r in manifest['reviews'].values())
+        r['status'] in ('downloaded', 'incomplete_translation', 'no_download_entry') for r in manifest['reviews'].values())
     manifest['access_paused'] = blocked.is_set()
     manifest['remaining_asins'] = [asin for asin in asins if manifest['reviews'].get(asin, {}).get('status')
-                                   not in ('downloaded', 'incomplete_translation')]
+                                   not in ('downloaded', 'incomplete_translation', 'no_download_entry')]
     manifest['overlap_evidence'] = overlap_evidence(events)
     manifest['products'] = products
     facts_ok = len(products)==len(asins) and all(p.get('status')=='complete' for p in products.values())

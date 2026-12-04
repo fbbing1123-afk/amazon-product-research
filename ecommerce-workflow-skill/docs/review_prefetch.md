@@ -4,6 +4,8 @@
 
 ## 执行入口
 
+插件及目标核验正常但无“评论下载”按钮时直接记录 `no_download_entry`，按用户约定显示“无评论”，继续采集本款基础数据和主图，再处理下一款；不额外取原生零评论证据。未翻译的有效原文照常成功并用于中文分析，不列为待补下载。
+
 ```powershell
 python scripts/run_review_prefetch.py --workbook "已有布局检查点.xlsx" --output-dir "本地输出目录"
 ```

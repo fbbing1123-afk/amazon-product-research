@@ -4,11 +4,11 @@ from pathlib import Path
 import json
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from openpyxl import Workbook
 
-from .download_sellersprite_reviews import DownloadDiagnostics, NamedDownload, asin_from_input, continue_after_user_check, export_status, read_export
+from .download_sellersprite_reviews import DownloadDiagnostics, NamedDownload, asin_from_input, continue_after_user_check, export_status, read_export, main
 
 
 class SellerSpriteExportTests(unittest.TestCase):
@@ -76,6 +76,18 @@ class SellerSpriteExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "表头"):
             read_export(self.path, self.asin)
 
+    def test_untranslated_import_succeeds_and_keeps_original_file(self):
+        self.make_export([self.row(title='Cuts well', body='The handle is comfortable.')])
+        before=self.path.read_bytes()
+        output=Path(self.directory.name)/'out'
+        with patch('sys.argv',['download_sellersprite_reviews.py',self.asin,'--import-file',str(self.path),
+                               '--output-dir',str(output)]):
+            self.assertEqual(0,main())
+        manifest=json.loads(next(output.glob('*/manifest.json')).read_text(encoding='utf-8'))
+        self.assertEqual('imported',manifest['products'][0]['status'])
+        self.assertFalse(manifest['products'][0]['translation']['complete'])
+        self.assertEqual(before,self.path.read_bytes())
+
     def test_count_mismatch_and_duplicates_rejected(self):
         for rows, declared, message in [([self.row()], 2, "数量不一致"), ([self.row(), self.row()], 2, "重复评论")]:
             with self.subTest(message=message):
@@ -108,8 +120,9 @@ class SellerSpriteExportTests(unittest.TestCase):
         base = ["ASIN", "标题", "内容", "VP评论", "Vine Voice评论", "星级", "评论链接", "评论时间"]
         self.make_export([self.row()])
         result = read_export(self.path, self.asin)
-        self.assertEqual(export_status(result, "downloaded"), "incomplete_translation")
-        for body, expected in [("中文正文", "downloaded"), ("", "incomplete_translation")]:
+        self.assertEqual(export_status(result, "downloaded"), "downloaded")
+        self.assertFalse(result['translation']['complete'])
+        for body, expected in [("中文正文", "downloaded"), ("", "downloaded")]:
             with self.subTest(expected=expected):
                 self.make_export([self.row() + ["中文标题", body]], headers=base + ["标题(翻译)", "内容(翻译)"])
                 result = read_export(self.path, self.asin)
