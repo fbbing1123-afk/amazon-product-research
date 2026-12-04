@@ -27,7 +27,7 @@ class ReviewCompletionTests(unittest.TestCase):
             sheet.title = asin + '-Reviews(3)'
             sheet.append(['ASIN', '标题', '内容', 'VP评论', 'Vine Voice评论', '星级', '评论链接', '评论时间', '赞同数'])
             for number, rating in enumerate((5, 1, 2), 1):
-                sheet.append([None, '真实标题', '真实评论正文', 'Y' if number < 3 else '', '', rating,
+                sheet.append([asin if number < 3 else None, '真实标题', '真实评论正文', 'Y' if number < 3 else '', '', rating,
                               f'https://www.amazon.com/gp/customer-reviews/R{number}', '2026-11-27', 3-number])
             book.save(source)
             book.close()

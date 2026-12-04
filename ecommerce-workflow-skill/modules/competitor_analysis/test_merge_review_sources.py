@@ -25,7 +25,7 @@ class MergeReviewSourcesTests(unittest.TestCase):
             sheet.title = f'{asin}-Reviews(3)'
             headers = self.headers if index == 0 else list(reversed(self.headers)) + ['新源字段']
             sheet.append(headers)
-            for number, (rating, trusted, row_asin) in enumerate(((1, 'Y', None), (5, 'Y', 'B099999999'), (2, '', asin)), 1):
+            for number, (rating, trusted, row_asin) in enumerate(((1, 'Y', asin), (5, 'Y', 'B099999999'), (2, '', None)), 1):
                 record = dict(zip(self.headers, [row_asin, f'标题{number}', '=1+1' if number == 1 else f'{asin}原文{number}',
                     trusted, '', rating, f'https://www.amazon.com/gp/customer-reviews/RSHARED{number}', '2026-11-25', 10-number]))
                 record['新源字段'] = '额外原始值'
@@ -67,7 +67,8 @@ class MergeReviewSourcesTests(unittest.TestCase):
         self.assertEqual([self.asins[1]]*3+[self.asins[0]]*3, [sheet.cell(r,1).value for r in range(2,8)])
         for start, index in ((2,1),(5,0)):
             value = lambda row, header: sheet.cell(row, headers.index(header)+1).value
-            self.assertIsNone(value(start,'ASIN'))
+            self.assertEqual(self.asins[index],value(start,'ASIN'))
+            self.assertIsNone(value(start+2,'ASIN'))
             self.assertEqual('B099999999', value(start+1,'ASIN'))
             self.assertEqual('=1+1', value(start,'内容'))
             self.assertEqual('s', sheet.cell(start,headers.index('内容')+1).data_type)

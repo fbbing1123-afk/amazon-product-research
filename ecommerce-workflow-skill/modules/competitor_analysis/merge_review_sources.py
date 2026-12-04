@@ -20,7 +20,7 @@ from openpyxl.utils import get_column_letter
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from competitor_analysis.annotate_review_export import HEADERS, annotation_rows, children, element
 from competitor_analysis.populate_basics import competitor_asins
-from competitor_analysis.sellersprite_review_analysis import make_packet, validate_result, MENTION_SCOPE
+from competitor_analysis.sellersprite_review_analysis import rebuild_packet, validate_result, MENTION_SCOPE
 from review_research.download_sellersprite_reviews import read_export
 from review_research.sellersprite_web_export import review_link_from_export_id
 
@@ -33,7 +33,7 @@ PACKAGE = 'http://schemas.openxmlformats.org/package/2006/relationships'
 
 def verify_analysis(analysis):
     """重读源文件与证据，不能因为叫checked.json就信任旧结果。"""
-    packet = make_packet(Path(analysis['source_file']), analysis['asin'])
+    packet = rebuild_packet(analysis)
     if any(analysis.get(key) != packet.get(key) for key in ('schema', 'packet_digest', 'source_sha256')):
         raise ValueError('评论数据已变化或分析来自另一批次，拒绝回填')
     checked = dict(analysis)

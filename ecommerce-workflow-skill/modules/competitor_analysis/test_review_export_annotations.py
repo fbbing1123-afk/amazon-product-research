@@ -32,7 +32,7 @@ class ReviewExportAnnotationTests(unittest.TestCase):
         sheet.append(self.headers)
         for index, row in enumerate(rows, 1):
             rating, helpful, vp, vine = row
-            sheet.append([None, f"标题{index}", f"正文{index}", vp, vine, rating,
+            sheet.append([self.asin if vp or vine else None, f"标题{index}", f"正文{index}", vp, vine, rating,
                           f"https://www.amazon.com/gp/customer-reviews/R{index}", "2026-11-24", helpful])
         for cell in sheet[1]:
             cell.fill = PatternFill("solid", fgColor="FFE98A00")
@@ -78,7 +78,8 @@ class ReviewExportAnnotationTests(unittest.TestCase):
         self.assertTrue(all(not annotated["reviews"][3]["raw"][key] for key in HEADERS))
         self.assertEqual(self.export.read_bytes(), before)
         self.assertEqual([r["review_id"] for r in source["reviews"]], [r["review_id"] for r in annotated["reviews"]])
-        self.assertTrue(all(r["source_row_asin"] is None for r in annotated["reviews"]))
+        self.assertEqual([self.asin,self.asin,self.asin,None],
+                         [r['source_row_asin'] for r in annotated['reviews']])
         with ZipFile(self.export) as a, ZipFile(output) as b:
             self.assertEqual(a.namelist(), b.namelist())
             changed = {name for name in a.namelist() if a.read(name) != b.read(name)}
@@ -120,6 +121,18 @@ class ReviewExportAnnotationTests(unittest.TestCase):
         result = read_export(output, self.asin)
         self.assertEqual(result["review_count"], 0)
         self.assertEqual(result["headers"], self.headers + HEADERS)
+
+    def test_blank_asin_trusted_review_remains_in_source_without_analysis(self):
+        self.source([(5,999,'Y','')])
+        book=load_workbook(self.export);book.active['A2']=None;book.save(self.export);book.close()
+        packet=make_packet(self.export,self.asin)
+        self.assertEqual([],packet['samples']['advantages'])
+        analysis=self.analysis(packet)
+        output=self.root/'blank-asin.xlsx'
+        annotate_export(packet,analysis,output)
+        review=read_export(output,self.asin)['reviews'][0]
+        self.assertIsNone(review['source_row_asin'])
+        self.assertTrue(all(not review['raw'][h] for h in HEADERS))
 
     def test_wrong_source_or_result_and_overwrite_are_rejected(self):
         packet = self.source([(1, 10, "Y", "")])

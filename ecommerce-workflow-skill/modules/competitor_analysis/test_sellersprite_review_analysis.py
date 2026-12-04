@@ -28,7 +28,7 @@ class SellerSpriteAnalysisTests(unittest.TestCase):
                         "赞同数", "标题(翻译)", "内容(翻译)"]
 
     def row(self, number, rating=5, helpful=0, vp="Y", vine="", asin=None, title="真实标题", body="真实评价"):
-        return [asin, title, body, vp, vine, rating, f"https://www.amazon.com/gp/customer-reviews/R{number}",
+        return [self.asin if asin is None else asin, title, body, vp, vine, rating, f"https://www.amazon.com/gp/customer-reviews/R{number}",
                 "2026-11-24", helpful, "中文标题" if title else "", "中文评价" if body else ""]
 
     def source(self, rows, missing_helpful=False):
@@ -75,12 +75,58 @@ class SellerSpriteAnalysisTests(unittest.TestCase):
             packet, "disadvantages", [{"text": "配件缺失", "review_numbers": [1]}]))
         self.assertEqual(format_report_point(points[0], "disadvantages"), "配件缺失（1%）")
 
-    def test_ties_keep_source_order_and_empty_asin_remains_empty(self):
-        packet = self.source([self.row(1, helpful=None), self.row(2, helpful="0"), self.row(3, helpful="1,200")])
+    def test_ties_keep_source_order_and_blank_asin_is_excluded(self):
+        packet = self.source([self.row(1, helpful=None), self.row(2, helpful="0"), self.row(3, helpful="1,200"),
+                              self.row(4, helpful=9999, asin='')])
         rows = packet["samples"]["advantages"]
         self.assertEqual([r["review_id"] for r in rows], ["R3", "R1", "R2"])
         self.assertEqual(rows[0]["helpful_count"], 1200)
-        self.assertTrue(all(r["source_row_asin"] is None for r in rows))
+        self.assertTrue(all(r["source_row_asin"] == self.asin for r in rows))
+        self.assertEqual(1,packet['excluded_counts']['blank_source_asin'])
+        self.assertEqual(4,packet['source_review_count'])
+
+    def test_default_keeps_other_variants_but_blank_asins_never_take_sample_slots(self):
+        packet=self.source([self.row(1,helpful=9999,asin=''),
+                            self.row(2,helpful=20,asin='B087654321'),self.row(3,helpful=10),
+                            self.row(4,rating=1,helpful=9999,asin='')])
+        self.assertEqual(['R2','R3'],[r['review_id'] for r in packet['samples']['advantages']])
+        self.assertEqual([],packet['samples']['disadvantages'])
+        self.assertEqual({'blank_source_asin':2,'other_source_asin':0},packet['excluded_counts'])
+        self.assertEqual({'review_asin':None},packet['selection'])
+
+    def test_explicit_review_asin_survives_prepare_combine_and_source_revalidation(self):
+        self.source([self.row(1,helpful=30),self.row(2,helpful=20,asin='B087654321'),
+                     self.row(3,rating=1,helpful=999,asin='')])
+        directory=prepare(self.export,self.asin,self.root/'runs',review_asin='b087654321')
+        packet=load_packet(directory/'packet.json')
+        self.assertEqual(self.asin,packet['asin'])
+        self.assertEqual(['R2'],[r['review_id'] for r in packet['samples']['advantages']])
+        self.assertEqual({'blank_source_asin':1,'other_source_asin':1},packet['excluded_counts'])
+        analysis=combine(directory/'packet.json',self.save('good.json',self.result(packet,'advantages',[
+            {'text':'使用方便','review_numbers':[1]}])),self.save('bad.json',self.result(packet,'disadvantages')))
+        from competitor_analysis.merge_review_sources import verify_analysis
+        rebuilt,checked=verify_analysis(analysis)
+        self.assertEqual('B087654321',checked['selection']['review_asin'])
+        self.assertEqual(packet,rebuilt)
+        # 显式子体范围经过回填、原评论合并和最终来源验收仍保持不变。
+        from competitor_analysis.merge_review_sources import merge_sources
+        from shared.review_completion import validate_sources
+        base=self.root/'scope-report.xlsx';book=Workbook();sheet=book.active;sheet.title='测试-竞品分析'
+        sheet['A1']=self.asin;sheet['A2']='详情页链接';sheet['C2']=f'https://www.amazon.com/dp/{self.asin}'
+        sheet['A3']='优点';sheet['C3']='使用方便';sheet['A4']='缺点';sheet['C4']='/'
+        book.save(base);book.close()
+        filled=self.root/'scope-filled.xlsx';fill_workbook(base,filled,analysis)
+        merged=self.root/'scope-merged.xlsx';merge_sources(filled,merged,[analysis])
+        self.assertEqual({'products':1,'reviews':3,'sources':1},validate_sources(merged,[analysis]))
+        book=load_workbook(merged);sheet=book['评价数据源'];headers=[c.value for c in sheet[1]]
+        self.assertIsNone(sheet.cell(2,headers.index('优点归纳')+1).value)
+        self.assertEqual('使用方便',sheet.cell(3,headers.index('优点归纳')+1).value)
+        self.assertTrue(all(sheet.cell(4,headers.index(h)+1).value is None for h in ('优点归纳','差评原因','分析说明')))
+        book.close()
+        changed=deepcopy(analysis);changed['selection']['review_asin']=self.asin
+        with self.assertRaisesRegex(ValueError,'另一批次'):verify_analysis(changed)
+        analysis.pop('selection')
+        with self.assertRaises(ValueError):verify_analysis(analysis)
 
     def test_invalid_helpful_and_missing_column_do_not_silently_sort_as_zero(self):
         for value in (-1, "1k", "1,2", 2.5, True, "unknown", float("inf"), float("nan")):

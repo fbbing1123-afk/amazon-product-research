@@ -20,7 +20,7 @@ class RefreshAnnotationsTests(unittest.TestCase):
         book=Workbook();sheet=book.active;sheet.title=self.asin+'-Reviews(3)'
         sheet.append(['ASIN','标题','内容','VP评论','Vine Voice评论','星级','评论链接','评论时间','赞同数'])
         for number,(rating,vp) in enumerate([(5,'Y'),(1,'Y'),(1,'')],1):
-            sheet.append([None,'标题','真实评价',vp,'',rating,f'https://www.amazon.com/gp/customer-reviews/R{number}','2026-11-25',0])
+            sheet.append([self.asin if vp else None,'标题','真实评价',vp,'',rating,f'https://www.amazon.com/gp/customer-reviews/R{number}','2026-11-25',0])
         book.save(self.source);book.close()
         packet=make_packet(self.source,self.asin)
         self.previous={k:packet[k] for k in ('schema','asin','packet_digest','source_file','source_sha256')}
@@ -40,7 +40,8 @@ class RefreshAnnotationsTests(unittest.TestCase):
         self.assertEqual(sheet.cell(3,headers['差评原因']).value,'压花效果不佳')
         self.assertEqual(sheet.cell(3,headers['分析说明']).value,'已分析')
         self.assertIsNone(sheet.cell(4,headers['分析说明']).value)
-        self.assertIsNone(sheet.cell(3,headers['ASIN']).value)
+        self.assertEqual(self.asin,sheet.cell(3,headers['ASIN']).value)
+        self.assertIsNone(sheet.cell(4,headers['ASIN']).value)
         self.assertEqual(sheet.cell(3,headers['赞同数']).value,0)
         book.close()
         self.assertEqual(len(result['updated_cells']),2)

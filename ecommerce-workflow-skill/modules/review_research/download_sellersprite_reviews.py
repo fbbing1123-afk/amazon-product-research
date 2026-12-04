@@ -155,7 +155,7 @@ def read_export(path: Path, asin: str, *, validated_source: dict | None = None) 
         other_asin = sum(item["source_row_asin"] not in {None, asin} for item in reviews)
         # 用户已确认 ASIN 空白可以接受；保留空值及计数，不将其作为错误或阻断条件。
         if other_asin:
-            warnings.append(f"{other_asin} 条评论带其它子体 ASIN，保留原值；后续分析须确认变体范围")
+            warnings.append(f"{other_asin} 条评论带其它子体 ASIN，保留原值；默认合并有原始ASIN的变体评论，用户明确指定后再筛选")
         empty_body = sum(not item["body"] for item in reviews)
         if empty_body:
             warnings.append(f"{empty_body} 条评论正文为空，保留原记录供用户核查，不补造或删除")
