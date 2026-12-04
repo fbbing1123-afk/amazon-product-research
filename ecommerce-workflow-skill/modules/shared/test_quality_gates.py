@@ -21,6 +21,20 @@ from shared.quality_gates import (
 
 
 class QualityGateTests(unittest.TestCase):
+    def test_category_gate_rejects_outside_and_nonleaf_bsr_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'report.xlsx'
+            for address in ('E1','D2','A3','A5'):
+                with self.subTest(address=address):
+                    book=Workbook();sheet=book.active;sheet.title='市场调研'
+                    sheet['A2']='一级类目';sheet['A3']='根类目';sheet['B3']='末级'
+                    sheet['B3'].hyperlink='https://www.amazon.com/gp/bestsellers/home-garden/123'
+                    sheet['A4']='3.市场数据分析'
+                    sheet[address].hyperlink='https://www.amazon.com/gp/bestsellers/home-garden/999'
+                    book.save(path);book.close()
+                    with self.assertRaisesRegex(QualityGateError,'残留BSR'):
+                        validate_category_research(path,screenshot_limit=0)
+
     def test_current_final_gate_accepts_no_legacy_market_sheet_and_keeps_category_check(self):
         # 隔离无关模块，使用真实类目门禁验证：当前布局不需要旧页，缺图仍必须失败。
         with tempfile.TemporaryDirectory() as folder:

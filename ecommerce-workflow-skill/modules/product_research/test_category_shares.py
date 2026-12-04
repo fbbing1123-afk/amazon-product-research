@@ -25,6 +25,26 @@ import json
 
 
 class CategoryShareTests(unittest.TestCase):
+    def test_rebuild_removes_outside_bsr_links_and_preserves_keyword_link(self):
+        report,source=self.ranked_fixture(3)
+        sheet=report.active
+        for address in ('E1','D2','G16'):
+            sheet[address].hyperlink='https://www.amazon.com/gp/bestsellers/home-garden/999'
+        sheet['I16']='关键词'
+        sheet['I16'].hyperlink='https://www.amazon.com/s?k=example'
+        with tempfile.TemporaryDirectory() as directory:
+            first=Path(directory)/'before.xlsx';final=Path(directory)/'rebuilt.xlsx'
+            report.save(first);report.close()
+            report=load_workbook(first)
+            fill_category_section(report,source);report.save(final);report.close()
+            checked=load_workbook(final)
+            self.addCleanup(checked.close)
+            for address in ('E1','D2','G16'):
+                self.assertIsNone(checked.active[address].hyperlink,address)
+            self.assertEqual('https://www.amazon.com/s?k=example',checked.active['I16'].hyperlink.target)
+            self.assertEqual(3,len(list(iter_category_rows(checked.active))))
+        source.close()
+
     def ranked_fixture(self, categories):
         source = Workbook()
         sheet = source.active

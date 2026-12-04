@@ -610,6 +610,12 @@ def fill_category_section(template_wb, source_wb) -> None:
     if section_row is None or header_row is None:
         return
 
+    # 重建类目时移除本页旧BSR关系，包括先前扩行错误遗留在关键词和表头的关系。
+    # 只清理榜单链接，关键词搜索和其它业务链接保持。
+    for cell in research_ws._cells.values():
+        if cell.hyperlink and '/gp/bestsellers/' in str(cell.hyperlink.target or ''):
+            cell.hyperlink = None
+
     research_ws.cell(section_row, 1).value = category_section_title(research_ws.cell(section_row, 1).value)
 
     summaries = displayed_category_summaries(src_ws)

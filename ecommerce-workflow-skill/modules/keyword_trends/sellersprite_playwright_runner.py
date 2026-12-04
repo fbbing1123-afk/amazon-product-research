@@ -608,12 +608,16 @@ def wait_first_row_ready(page, keyword: str, previous_row_text: str = "", timeou
                 const rect = el.getBoundingClientRect();
                 return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
               };
-              const rows = [...document.querySelectorAll('tbody tr')].filter(isVisible);
-              const row = rows[0];
-              if (!row) return { ready: false, reason: 'no-row' };
               const normalize = text => String(text || '').normalize('NFKC').replace(/[\\u200B-\\u200D\\uFEFF]/g, '').replace(/\\s+/g, ' ').trim().toLowerCase();
+              const bodyRows = [...document.querySelectorAll('.el-table__body-wrapper tbody tr')].filter(isVisible);
+              const rows = bodyRows.length ? bodyRows : [...document.querySelectorAll('tbody tr')].filter(isVisible);
+              const exact = rows.filter(row => [...row.querySelectorAll('td, td a, td span, td div')]
+                .some(el => isVisible(el) && normalize(el.textContent) === normalize(keyword)));
+              if (keyword && exact.length > 1) throw new Error('目标关键词结果行不唯一');
+              const row = keyword ? exact[0] : rows[0];
+              if (!row) return { ready: false, reason: 'no-row' };
               const rowText = (row.textContent || '').replace(/\\s+/g, ' ').trim();
-              const hasKeyword = !keyword || normalize(rowText).includes(normalize(keyword));
+              const hasKeyword = !keyword || exact.length === 1;
               const rowChanged = !!previousRowText && rowText !== previousRowText;
               const numericCells = [...row.querySelectorAll('td span, td a, td div')]
                 .filter(el => isVisible(el))
@@ -621,7 +625,7 @@ def wait_first_row_ready(page, keyword: str, previous_row_text: str = "", timeou
                 .filter(text => /^\\d+(?:,\\d{3})*$/.test(text));
               const waitedLongEnoughForRefresh = Date.now() - startedAt > 3000;
               const hasReadableResult = rowText.length > 0 || numericCells.length > 0;
-              const ready = hasReadableResult && (hasKeyword || rowChanged || waitedLongEnoughForRefresh);
+              const ready = hasReadableResult && (keyword ? hasKeyword : (rowChanged || waitedLongEnoughForRefresh));
               return { ready, reason: numericCells.length ? 'ready-with-number' : 'ready-without-monthly-number', rowText, rowChanged, hasKeyword, waitedLongEnoughForRefresh, numericCells };
             }""",
             {"keyword": keyword, "previousRowText": previous_row_text, "startedAt": started_at_ms},
@@ -677,9 +681,9 @@ def search_keyword(page, keyword: str) -> None:
     wait_first_row_ready(page, keyword, previous)
 
 
-def open_first_row_monthly_drawer(page) -> None:
+def open_first_row_monthly_drawer(page, keyword: str | None = None) -> None:
     page.evaluate(
-        """() => {
+        """(keyword) => {
           const isVisible = (el) => {
             if (!el) return false;
             const style = window.getComputedStyle(el);
@@ -687,10 +691,14 @@ def open_first_row_monthly_drawer(page) -> None:
             return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
           };
           const normalize = (text) => (text || '').replace(/\\s+/g, ' ').trim();
-          const tables = [...document.querySelectorAll('table')].filter(isVisible);
-          const table = tables.find(t => [...t.querySelectorAll('tbody tr')].some(isVisible)) || document;
-          const row = [...table.querySelectorAll('tbody tr')].find(isVisible);
-          if (!row) throw new Error('找不到表格第一行');
+          const key = text => normalize(String(text || '').normalize('NFKC').replace(/[\\u200B-\\u200D\\uFEFF]/g, '')).toLowerCase();
+          const bodyRows = [...document.querySelectorAll('.el-table__body-wrapper tbody tr')].filter(isVisible);
+          const rows = bodyRows.length ? bodyRows : [...document.querySelectorAll('tbody tr')].filter(isVisible);
+          const matches = keyword ? rows.filter(row => [...row.querySelectorAll('td, td a, td span, td div')]
+            .some(el => isVisible(el) && key(el.textContent) === key(keyword))) : rows.slice(0, 1);
+          if (matches.length !== 1) throw new Error('找不到唯一的目标关键词结果行');
+          const row = matches[0];
+          const table = row.closest('.el-table') || row.closest('table') || document;
           const headerRows = [...table.querySelectorAll('thead tr')].filter(isVisible);
           const headerCells = headerRows.length ? [...headerRows[0].querySelectorAll('th,td')].map(cell => normalize(cell.innerText || cell.textContent)) : [];
           const monthlyIndex = headerCells.findIndex(text => /月搜索量|月搜索|搜索量/.test(text) && !/周|Google|谷歌|购买|购买率|排名|ABA|竞价|PPC/i.test(text));
@@ -703,6 +711,7 @@ def open_first_row_monthly_drawer(page) -> None:
             target = [...cells[monthlyIndex].querySelectorAll('a, span, div, button')]
               .find(el => isVisible(el) && monthlyValuePattern.test(normalize(el.textContent))) || null;
           }
+          if (!target && keyword) throw new Error('目标关键词行没有可核验的月搜索量入口');
           if (!target && monthlyIndex < 0 && cells[6]) {
             const monthlyLikeControls = [cells[6], ...cells[6].querySelectorAll('a, span, div, button')].filter(isVisible);
             target = monthlyLikeControls.find(el => {
@@ -735,7 +744,7 @@ def open_first_row_monthly_drawer(page) -> None:
           }
           if (!target) throw new Error('未找到可打开第一行趋势分析抽屉的控件');
           (target.closest('a, button') || target).click();
-        }"""
+        }""", keyword,
     )
     page.wait_for_function(
         """() => {
@@ -755,6 +764,21 @@ def open_first_row_monthly_drawer(page) -> None:
         timeout=15000,
     )
     sleep(page, 700)
+    if keyword is not None:
+        verify_drawer_keyword(page, keyword)
+
+
+def verify_drawer_keyword(page, keyword: str) -> None:
+    """图表读取前核对抽屉标题；打开近义词的抽屉不能作为目标词成功。"""
+    import unicodedata
+    def normalize(value):
+        return re.sub(r'\s+', ' ', re.sub(r'[\u200b-\u200d\ufeff]', '',
+                      unicodedata.normalize('NFKC', str(value)))).strip().casefold()
+    drawer = page.locator('#search-anlysis-drawer-echarts-trends')
+    text = drawer.inner_text(timeout=5000)
+    match = re.search(r'关键词\s*[:：]\s*([^\n\r]+)', text)
+    if match is None or normalize(match[1]) != normalize(keyword):
+        raise RuntimeError('趋势抽屉的关键词与当前目标不一致，保留现场并按本词恢复规则处理')
 
 
 def scroll_drawer_top(page) -> None:
@@ -1640,13 +1664,15 @@ def extract_amazon_result(
             sleep(page, 700)
 
 
-def collect_trend_result(page) -> dict[str, Any]:
-    open_first_row_monthly_drawer(page)
+def collect_trend_result(page, keyword: str | None = None) -> dict[str, Any]:
+    open_first_row_monthly_drawer(page, keyword)
     click_search_trend_tab(page)
     scroll_drawer_top(page)
     configure_month_google_trend(page)
     zoom = set_zoom_to_2023(page)
     trend_monthly = extract_search_trend_monthly_data(page)
+    if keyword is not None:
+        verify_drawer_keyword(page, keyword)
     base64_png = export_chart_base64(page)
     try:
         click_ppc_bid_tab(page)
@@ -1723,7 +1749,7 @@ def process_keyword(
                             'amazonResultStatus': 'not_attempted', 'page_recovery': issue, 'failure_evidence': evidence}
                 raise RuntimeError('普通弹窗仍未解除，按既有上限刷新重查')
             search_keyword(page, keyword)
-            trend_result = collect_trend_result(page)
+            trend_result = collect_trend_result(page, keyword=keyword)
             if not trend_result.get('base64') or trend_result.get('trendStatus') != 'success':
                 raise RuntimeError('搜索量趋势图未生成')
             break

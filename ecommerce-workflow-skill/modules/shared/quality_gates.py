@@ -506,7 +506,7 @@ def validate_category_research(
             else rows[: max(0, screenshot_limit)]
         )
         image_evidence = sheet_image_evidence(path, workbook, sheet)
-
+        expected_links = set()
         for row in rows:
             levels = [
                 column
@@ -518,6 +518,7 @@ def validate_category_research(
                 continue
             leaf_column = max(levels)
             leaf = sheet.cell(row, leaf_column)
+            expected_links.add(leaf.coordinate)
             target = text(leaf.hyperlink.target if leaf.hyperlink else "")
             if "/gp/bestsellers/" not in target:
                 failures.append(
@@ -547,6 +548,15 @@ def validate_category_research(
                 failures.append(
                     f"第 {row} 行类目截图显示框过大：{display[0]}×{display[1]}"
                 )
+        # 末级链接正确并不代表其它区域没有残留旧关系；检查整页，拒绝关键词串链。
+        for cells in sheet.iter_rows():
+            for cell in cells:
+                if not cell.hyperlink or '/gp/bestsellers/' not in text(cell.hyperlink.target):
+                    continue
+                if cell.coordinate not in expected_links:
+                    failures.append(f'{cell.coordinate} 在类目末级名称以外残留BSR链接')
+                if cell.hyperlink.ref != cell.coordinate:
+                    failures.append(f'{cell.coordinate} 的BSR链接引用与实际坐标不一致')
         if failures:
             raise QualityGateError("category_research", failures)
         return GateReport(

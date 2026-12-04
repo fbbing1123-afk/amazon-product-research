@@ -355,21 +355,23 @@ class KeywordRecoveryBrowserTests(unittest.TestCase):
                 def respond(route):
                     requests.append(route.request.url)
                     control = '<a onclick="const el=document.getElementById(\'search-trends\');el.style.display=\'block\';el.__vue__={chart:{}}">100</a>' if len(requests) > 1 else ''
-                    route.fulfill(content_type='text/html', body=f'''<body><div>高级会员 VIP</div>
+                    route.fulfill(content_type='text/html; charset=utf-8', body=f'''<body><div>高级会员 VIP</div>
                         <iframe class="captcha" style="display:none"></iframe><input placeholder="输入关键词">
-                        <table><thead><tr><th>月搜索量</th></tr></thead><tbody><tr><td>{control}</td></tr></tbody></table>
-                        <div id="search-trends" style="display:none;width:600px;height:200px">趋势图</div></body>''')
+                        <table><thead><tr><th>关键词</th><th>月搜索量</th></tr></thead>
+                        <tbody><tr><td>good</td><td>{control}</td></tr></tbody></table>
+                        <div id="search-anlysis-drawer-echarts-trends"><div>关键词：good</div>
+                        <div id="search-trends" style="display:none;width:600px;height:200px">趋势图</div></div></body>''')
                 page.route('**/*', respond)
                 page.goto(runner.SELLERSPRITE_URL)
-                def collect(current):
-                    runner.open_first_row_monthly_drawer(current)
+                def collect(current, keyword=None):
+                    runner.open_first_row_monthly_drawer(current, keyword)
                     return success()
                 with patch.object(runner, 'search_keyword'), patch.object(runner, 'ensure_sellersprite_site'), \
                      patch.object(runner, 'sleep'), patch.object(runner, 'collect_trend_result', side_effect=collect), \
                      patch.object(runner, 'extract_amazon_result', return_value={'amazonResultStatus': 'success'}), redirect_stdout(io.StringIO()):
                     result = runner.process_keyword(page, {'keyword': 'good'})
                 self.assertEqual(len(requests), 2)
-                self.assertEqual(result['status'], 'success')
+                self.assertEqual(result['status'], 'success', result)
                 self.assertEqual(result['attempts'], 2)
             finally:
                 browser.close()

@@ -94,6 +94,60 @@ class PageRecoveryTests(unittest.TestCase):
             self.assertTrue(runner.wait_first_row_ready(page, 'query')['ready'])
         self.assertEqual([100000,100000,100000], observed)
 
+    def test_wrong_first_row_does_not_replace_exact_target(self):
+        self.show('<table><tbody><tr><td>flower press</td><td>999</td></tr>'
+                  '<tr><td>flower press kit</td><td>123</td></tr></tbody></table>')
+        result = runner.wait_first_row_ready(self.page, 'flower press kit', timeout_ms=1000)
+        self.assertIn('123', result['rowText'])
+        self.assertNotIn('999', result['rowText'])
+
+    def test_similar_keyword_cannot_pass_refresh_grace(self):
+        self.show('<table><tbody><tr><td>flower press kits</td><td>123</td></tr></tbody></table>')
+        with patch.object(runner.time, 'time', return_value=0), patch.object(runner, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, '超时'):
+                runner.wait_first_row_ready(self.page, 'flower press kit', timeout_ms=80)
+
+    def test_duplicate_target_rows_are_rejected(self):
+        self.show('<table><tbody><tr><td>flower press kit</td></tr>'
+                  '<tr><td>flower press kit</td></tr></tbody></table>')
+        with self.assertRaisesRegex(Exception, '不唯一'):
+            runner.wait_first_row_ready(self.page, 'flower press kit', timeout_ms=1000)
+
+    def show_split_table(self, header='月搜索量'):
+        self.show(f'''<div class="el-table"><div class="el-table__header-wrapper">
+            <table><thead><tr><th>关键词</th><th>销量</th><th>{header}</th></tr></thead></table></div>
+            <div class="el-table__body-wrapper"><table><tbody>
+            <tr><td>flower press</td><td><button onclick="window.wrong=true">999</button></td>
+                <td><button onclick="window.wrong=true">456</button></td></tr>
+            <tr><td><span>ＦＬＯＷＥＲ&nbsp; press kit</span></td>
+                <td><button onclick="window.wrong=true">888</button></td>
+                <td><button onclick="document.getElementById('drawer').hidden=false;
+                    document.getElementById('search-trends').__vue__={{chart:{{}}}};window.correct=true">123</button></td></tr>
+            </tbody></table></div></div>
+            <div id="drawer" hidden><div id="search-anlysis-drawer-echarts-trends">
+                <div>关键词：flower press kit</div><div>搜索量趋势</div>
+                <div id="search-trends" style="width:200px;height:100px"></div></div></div>''')
+
+    def test_split_header_opens_target_monthly_volume_only(self):
+        self.show_split_table()
+        with patch.object(runner, 'sleep'):
+            runner.open_first_row_monthly_drawer(self.page, 'flower press kit')
+        self.assertTrue(self.page.evaluate('window.correct'))
+        self.assertIsNone(self.page.evaluate('window.wrong'))
+
+    def test_missing_monthly_column_cannot_click_arbitrary_number(self):
+        self.show_split_table(header='周搜索量')
+        with self.assertRaisesRegex(Exception, '月搜索量入口'):
+            runner.open_first_row_monthly_drawer(self.page, 'flower press kit')
+        self.assertIsNone(self.page.evaluate('window.correct'))
+        self.assertIsNone(self.page.evaluate('window.wrong'))
+
+    def test_drawer_for_similar_keyword_is_rejected(self):
+        for title in ('关键词：flower press kits', '搜索量趋势'):
+            self.show(f'<div id="search-anlysis-drawer-echarts-trends">{title}</div>')
+            with self.assertRaisesRegex(RuntimeError, '不一致'):
+                runner.verify_drawer_keyword(self.page, 'flower press kit')
+
 
 class PreflightClassificationTests(unittest.TestCase):
     def test_errors_keep_original_type_and_exit_code(self):
