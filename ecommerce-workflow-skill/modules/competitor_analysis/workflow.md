@@ -11,4 +11,6 @@
 7. **写表与合源**：基础用 `populate_basics.py`，批量评价用 `fill_review_batch.py`，从同一批最新检查点顺序写。每商品优点/缺点各一格，缺点百分比降序；总结按“总结：…\n改进方式：\n1. …”并使用真实换行。全部原评论自动合并回唯一“评价数据源”。
 8. **验收**：按[当前交付规范](../../docs/delivery_checks.md)核对来源、样式、动态布局、高清图片、空差评状态、比例和全部评论。只补缺失，不重复抓取。已有成品的局部修复使用对应ZIP入口。
 
+已有报告只补少量竞品时，底部总评按[增量修正规则](../../docs/sellersprite_review_analysis.md#新增竞品后的总评增量修正)处理：先对照新增差评，仅在原文未覆盖处替换短句或追加改进编号，不整段重写。使用 `update_competitor_summary.py` 于最终嵌入前执行，并核验其它内容、样式、行高及合并区不变。
+
 不调用旧 `run.py`、`prepare_review_analysis.py`、`backfill_review_analysis.py`、差评透视或切片器后处理，也不读取旧语义缓存。分析指令来自本批 `sellersprite_review_analysis.py prepare` 产生的提示材料；Python准备JSON不等于已完成子智能体分析。
