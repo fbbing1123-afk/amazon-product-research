@@ -64,6 +64,7 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 | 评论下载、筛样与分析 | [评论下载](docs/sellersprite_review_download.md)、[评价分析](docs/sellersprite_review_analysis.md) |
 | 竞品整表衔接 | [竞品流程](modules/competitor_analysis/workflow.md)；`populate_basics.py`、`fill_review_batch.py` |
 | 已有报告补竞品后的总评增量修正 | [总评增量规则](docs/sellersprite_review_analysis.md#新增竞品后的总评增量修正)；`update_competitor_summary.py` |
+| 已有报告追加竞品，全程代码写入与校验 | [增补入口](docs/append_competitors.md)；`append_competitors.py`，默认不使用桌面界面工具 |
 | 最终全图嵌入 | [嵌入规则](docs/final_image_embedding.md)；`scripts/make_wps_embedded_version.py`，不调整行高列宽 |
 | 市场调研七处文字分析 | [分析规则](docs/market_narrative.md)；`fill_market_narrative.py prepare`后AI实际分析并`fill`回填，不留空 |
 
