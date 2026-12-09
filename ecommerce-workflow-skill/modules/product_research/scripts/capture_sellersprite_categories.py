@@ -152,6 +152,8 @@ async def capture(page, url, image, postal_code, on_capture=None):
         tip = panel.get_by_text('知道了', exact=True)
         if await tip.count() and await tip.is_visible():
             await tip.click()
+        # 插件加载或关闭提示会重绘面板，截图前重新应用排版，避免早先宽度被组件覆盖。
+        await target.evaluate('(e,w)=>{e.style.width=w+"px";e.style.maxWidth="none";window.dispatchEvent(new Event("resize"));}', CAPTURE_WIDTH)
         # 加载等待期间用户可能再次最小化，实际截图前重新唤醒渲染。
         await session.send('Browser.setWindowBounds', {'windowId':window['windowId'],'bounds':{'windowState':'normal'}})
         await page.bring_to_front()

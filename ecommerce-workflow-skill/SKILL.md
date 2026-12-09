@@ -35,7 +35,7 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 4. 在这个浏览器内安装并登录**卖家精灵插件**，同时核验卖家精灵网页和Amazon登录、站点及配送邮编。网页和插件登录分开核验。插件掉线时先用[共享自动登录](docs/sellersprite_plugin_login.md)：切换“账号登录”，等待浏览器自动填入已保存的账号密码，只点一次“立即登录”，恢复后继续原任务。该操作已获用户授权，无需再次询问；不读取回传或记录凭据。首次没有保存凭据、验证码、密码错误或超时才请用户处理。脚本通过Playwright连接，不要求安装Codex浏览器操作扩展。
 5. 环境检查不等于账号、模板和真实业务已验收。已知确认页由[共享处理模块](docs/amazon_checkpoint.md)尝试恢复；失败、登录或其它验证保留页面及进度。不索要密码、Cookie或验证码。
 
-未提供工作簿时先交付填写副本，再准备环境；母版数据源为空，领取成功不代表业务完成，需用户填好后继续。用户已提供已填工作簿并要求分析时，沿用该文件，环境就绪后自动继续，不要求重填。需要AI具备本地读写、执行Python/PowerShell/Node及Playwright能力；差评还需要实际子智能体能力。
+未提供工作簿时先交付填写副本，再准备环境；当前母版按用户指定带93条智能眼镜示例商品及图片，提醒用户在副本中替换两组示例ASIN、商品源及对应图片。领取成功不代表业务完成，不擅自把示例当作用户的新任务运行。用户已提供已填工作簿并要求分析时，沿用该文件，环境就绪后自动继续，不要求重填。需要AI具备本地读写、执行Python/PowerShell/Node及Playwright能力；差评还需要实际子智能体能力。
 
 ## 输入、站点与输出
 
@@ -63,6 +63,7 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 | 产品主图和市场调研首图 | [高清主图](docs/product_images.md)；`collect_product_images.py`、`refresh_product_images.py`、`market_cover.py` |
 | 评论下载、筛样与分析 | [评论下载](docs/sellersprite_review_download.md)、[评价分析](docs/sellersprite_review_analysis.md) |
 | 竞品整表衔接 | [竞品流程](modules/competitor_analysis/workflow.md)；`populate_basics.py`、`fill_review_batch.py` |
+| 竞品新增品牌行 | [品牌规则](docs/competitor_brand.md)；源品牌优先，按标签定位，兼容旧模板 |
 | 已有报告补竞品后的总评增量修正 | [总评增量规则](docs/sellersprite_review_analysis.md#新增竞品后的总评增量修正)；`update_competitor_summary.py` |
 | 已有报告追加竞品，全程代码写入与校验 | [增补入口](docs/append_competitors.md)；`append_competitors.py`，默认不使用桌面界面工具 |
 | 最终全图嵌入 | [嵌入规则](docs/final_image_embedding.md)；`scripts/make_wps_embedded_version.py`，不调整行高列宽 |

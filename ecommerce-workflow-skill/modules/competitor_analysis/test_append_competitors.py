@@ -73,7 +73,7 @@ class AppendCompetitorsTests(unittest.TestCase):
             'image_url':'https://m.media-amazon.com/images/I/ObservedImage.jpg','image_path':str(image),
             'sha256':hashlib.sha256(image.read_bytes()).hexdigest(),'width':1200,'height':1200}
         self.payload={'products':[{'asin':self.new,'values':{'月销量':0,'价格($)':12.5,'上架时间':'2026-12-01',
-            '评分/评论数':'4.1 / 20','产品卖点':'1. 口袋便携','尺寸':'2×3英寸','材质':'金属','随附配件':'20张纸'},'main_image':asset}],
+            '评分/评论数':'4.1 / 20','产品卖点':'1. 口袋便携','尺寸':'2×3英寸；重1kg','材质':'金属','随附配件':'20张纸'},'main_image':asset}],
             'summary_actions':{'append_improvements':['新增建议。']},'summary_highlights':['新增建议']}
         self.output=self.root/'output.xlsx'
 
@@ -91,6 +91,7 @@ class AppendCompetitorsTests(unittest.TestCase):
         self.assertEqual('2026-12-01',sheet['E6'].value.strftime('%Y-%m-%d'))
         self.assertIn('DISPIMG',sheet['E2'].value)
         self.assertEqual('配件缺失（100%）',sheet['E13'].value)
+        self.assertEqual('2×3英寸\n重1kg',str(sheet['E9'].value))
         self.assertIn('2. 新增建议。',str(sheet['C14'].value))
         self.assertIn('C14:E14',sheet.merged_cells)
         self.assertEqual(30,sheet.column_dimensions['E'].width)

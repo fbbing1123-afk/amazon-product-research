@@ -16,6 +16,7 @@ content JSON包含 `products` 数组、`summary_actions` 和 `summary_highlights
 
 - 每项product包含 `asin`、`main_image` 和 `values`。main_image直接使用 `collect_product_images` 返回的完整资产，不使用示意占位或自行构造归属字段。
 - values的键名匹配报告实际标签：`月销量`、`价格($)`、`上架时间`（YYYY-MM-DD）、`评分/评论数`、`产品卖点`，以及原表全部对比维度，例如`尺寸`、`材质`、`随附配件`。未知或冲突明确写出；数值仍为数值，真实0保留。
+- 如果当前报告已有`品牌`行，values也必须提供`品牌`，按本批源字段或已核实的网页品牌填写；旧版没有该行时不强制增加。
 - 优缺点及其百分比由已校验分析生成，不能在values自行填入。只传新增商品的分析，不要求旧商品重新分析或改指纹。
 - summary_actions沿用[总评增量入口](sellersprite_review_analysis.md#新增竞品后的总评增量修正)的 `replacements` 和 `append_improvements`；summary_highlights是需要局部标红的短语数组。
 

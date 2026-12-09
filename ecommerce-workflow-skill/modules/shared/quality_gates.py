@@ -760,6 +760,7 @@ def validate_competitor_basics(
         image_row = find_row(sheet, "产品图")
         rating_row = find_row(sheet, "评分/评论数")
         selling_row = find_row(sheet, "产品卖点")
+        brand_row = find_row(sheet, "品牌")
         comparison_row = find_row(sheet, "对比维度")
         evaluation_row = find_row(sheet, "评价分析")
         if None in (link_row, image_row, rating_row, selling_row, comparison_row, evaluation_row):
@@ -769,6 +770,8 @@ def validate_competitor_basics(
         images = sheet_image_evidence(path, workbook, sheet)
         red_comparison_values: list[str] = []
         for asin, column in zip(title_asins, columns):
+            if brand_row and not text(sheet.cell(brand_row,column).value):
+                failures.append(f'{asin} 品牌为空')
             link_cell = sheet.cell(link_row, column)
             link_target = text(link_cell.hyperlink.target if link_cell.hyperlink else "")
             if asin not in link_target.upper():

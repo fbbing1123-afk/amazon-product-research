@@ -242,6 +242,8 @@ def append_competitors(workbook, output, payload, analyses, *, embed=True):
             for label, kind in (('优点', 'advantages'), ('缺点', 'disadvantages')):
                 values[f'{get_column_letter(index)}{find_label_row(sheet,label)}'] = '\n'.join(report_points(by_asin[asin],kind))
             required = ('月销量', '价格($)', '上架时间', '产品卖点')
+            if any(str(sheet.cell(r,c).value or '').strip()=='品牌' for r in range(1,sheet.max_row+1) for c in (1,2)):
+                required=(*required,'品牌')
             if any(label not in product['values'] for label in required):
                 raise ValueError(f'{asin}缺少基础字段')
             if not any(label in product['values'] for label in ('评分/评论数', '评分/评分数')):
@@ -334,7 +336,11 @@ def append_competitors(workbook, output, payload, analyses, *, embed=True):
                         actual=changed[address].value
                         if isinstance(actual, (date, datetime)):
                             actual = to_excel(actual, book.epoch)
-                        if _text(actual)!=_text(value): raise ValueError(f'{address}新增内容回读不一致')
+                        # 规格格式化会把分号变为换行，保存验收应比较实际写入的规范文本。
+                        row_number=int(re.search(r'\d+$',address)[0])
+                        expected=(comparison_rich_text(value) if isinstance(value,str)
+                                  and link_row<row_number<find_label_row(sheet,'优点') else value)
+                        if _text(actual)!=_text(expected): raise ValueError(f'{address}新增内容回读不一致')
                     for row in sheet.iter_rows():
                         for cell in row:
                             if cell.column<=template_column and cell.coordinate not in ('A1',summary.coordinate):

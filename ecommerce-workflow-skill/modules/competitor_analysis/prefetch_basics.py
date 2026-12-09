@@ -14,6 +14,7 @@ from competitor_analysis.collect_basic_facts import (
 )
 from competitor_analysis.annotate_review_export import worksheet_part, children, element
 from competitor_analysis.populate_basics import competitor_asins
+from competitor_analysis.brand import collect_brand
 from market_analysis.excel_market_report import find_source_sheet
 from shared.sellersprite_plugin_login import (
     LOGIN_PROMPT, ensure_sellersprite_plugin_login_async, sellersprite_plugin_login_required_async,
@@ -30,7 +31,25 @@ def source_candidates(workbook, asins):
         name = sheet.title
     finally:
         book.close()
-    return read_source(workbook, asins, name, ALL_FIELDS)
+    # 品牌按文字读取，不能经过销量/价格的数值转换。
+    from competitor_analysis.brand import normalize_brand
+    result=read_source(workbook,asins,name,ALL_FIELDS)
+    book=load_workbook(workbook,read_only=True,data_only=True)
+    try:
+        sheet=book[name]
+        rows=sheet.iter_rows(values_only=True)
+        headers=[str(v or '').strip() for v in next(rows)]
+        if headers.count('品牌')>1: raise ValueError('数据源品牌字段重复')
+        for asin in asins: result[asin]['brand']=[]
+        if '品牌' in headers:
+            for row_number,row in enumerate(rows,2):
+                asin=str(row[headers.index('ASIN')] or '').strip().upper()
+                value=normalize_brand(row[headers.index('品牌')])
+                if asin in result and value:
+                    result[asin]['brand'].append({'value':value,'source':'workbook','label':'品牌','sheet':name,'row':row_number})
+    finally:
+        book.close()
+    return result
 
 
 async def collect_same_page(page, asin, candidates):
@@ -73,6 +92,8 @@ async def collect_same_page(page, asin, candidates):
         value = normalize_alexa_questions(await questions.locator('#dpx-rex-nile-inline-default-pills-container li').all_inner_texts())
     result['alexa_questions'] = value
     result['page_url'] = page.url
+    if 'brand' in candidates:
+        result['brand']=await collect_brand(page,asin,candidates['brand'])
     return result
 
 
@@ -95,6 +116,11 @@ def refresh_basic_cells(workbook, output, products):
             if len(links)!=1:
                 raise ValueError('竞品列与详情页链接不一致，停止写入')
             column = links[0].column
+            brand_rows=[c for row in sheet.iter_rows(min_col=1,max_col=2) for c in row if str(c.value or '').strip()=='品牌']
+            if len(brand_rows)>1: raise ValueError('品牌行标签不唯一')
+            if brand_rows:
+                from competitor_analysis.brand import resolve_brand
+                updates[f'{get_column_letter(column)}{brand_rows[0].row}']=resolve_brand({},product.get('brand'))
             for field, names in labels.items():
                 matches = [c for row in sheet.iter_rows(min_col=1,max_col=2) for c in row if str(c.value or '').strip() in names]
                 value = product.get('fields',{}).get(field,{}).get('value')

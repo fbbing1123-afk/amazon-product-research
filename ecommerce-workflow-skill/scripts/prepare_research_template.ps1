@@ -45,7 +45,7 @@ $result = [ordered]@{
   instructions = @(
     '市场调研页A3：将示例ASIN替换为关键词反查目标，多个用英文/分隔。',
     '竞品分析页A1：将示例ASIN替换为要对比的竞品，多个用英文/分隔。',
-    '数据源页：保留第1行表头，从第2行填入自己的商品数据。'
+    '数据源页：保留第1行表头，替换第2行起的示例商品及对应图片，填入自己的商品数据。'
   )
 }
 $result | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $stateDir 'first-use-template.json') -Encoding UTF8

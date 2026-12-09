@@ -24,6 +24,7 @@ from shared.quality_gates import validate_competitor_basics  # noqa: E402
 from shared.worksheet_rows import insert_rows_preserving_merges
 from competitor_analysis.collect_basic_facts import normalize_value
 from competitor_analysis.collect_product_images import validate_asset
+from competitor_analysis.brand import fill_brand_row
 
 
 ASIN_PATTERN = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{10})(?![A-Z0-9])", re.I)
@@ -433,6 +434,7 @@ def populate(
             record = records[asin]
             product = products[asin]
             fill_basic_fact_rows(competitor, column, record, product.get("basic_facts"))
+            fill_brand_row(competitor,column,record,product.get('brand') or product.get('basic_facts',{}).get('brand'))
             link = normalize_text(record.get("商品详情页链接")) or f"https://www.amazon.com/dp/{asin}"
             link_cell = competitor.cell(link_row, column, link)
             link_cell.hyperlink = link
