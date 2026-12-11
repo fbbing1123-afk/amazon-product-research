@@ -76,6 +76,20 @@ class SellerSpriteExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "表头"):
             read_export(self.path, self.asin)
 
+    def test_uk_export_preserves_additional_actual_amazon_sites(self):
+        # 英国站实际导出包含这些站点，原URL和原文件应完整保留。
+        for domain in ('amazon.es','amazon.it','amazon.com.mx','amazon.sg'):
+            with self.subTest(domain=domain):
+                url=f'https://www.{domain}/gp/customer-reviews/R123456?ASIN={self.asin}'
+                self.make_export([self.row(url=url,asin=self.asin)])
+                before=self.path.read_bytes()
+                result=read_export(self.path,self.asin)
+                self.assertEqual(url,result['reviews'][0]['review_url'])
+                self.assertEqual('R123456',result['reviews'][0]['review_id'])
+                self.assertEqual(before,self.path.read_bytes())
+                self.make_export([self.row(url=url.replace(domain,domain+'.example.com'))])
+                with self.assertRaises(ValueError): read_export(self.path,self.asin)
+
     def test_untranslated_import_succeeds_and_keeps_original_file(self):
         self.make_export([self.row(title='Cuts well', body='The handle is comfortable.')])
         before=self.path.read_bytes()

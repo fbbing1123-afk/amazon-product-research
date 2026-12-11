@@ -123,8 +123,9 @@ def read_export(path: Path, asin: str, *, validated_source: dict | None = None) 
             url = text(raw.get("评论链接"))
             parsed = urlparse(url)
             match = re.search(r"/(?:customer-reviews|srp/-)/([A-Z0-9]+)(?:/|$)", parsed.path)
-            # 美国站的插件导出会包含“其它国家/地区”评论，保留真实原链接与所属国家。
-            review_domains = {"amazon.com", "amazon.de", "amazon.co.uk", "amazon.ca", "amazon.fr", "amazon.in"}
+            # 插件导出会包含其它国家评论，只接受明确的Amazon站点并保留原链接。
+            review_domains = {"amazon.com", "amazon.de", "amazon.co.uk", "amazon.ca", "amazon.fr", "amazon.in",
+                              "amazon.es", "amazon.it", "amazon.com.mx", "amazon.sg"}
             hostname = (parsed.hostname or "").removeprefix("www.")
             if parsed.scheme != "https" or hostname not in review_domains or not match:
                 raise ValueError(f"第 {row_number} 行缺少有效的Amazon评论链接")
