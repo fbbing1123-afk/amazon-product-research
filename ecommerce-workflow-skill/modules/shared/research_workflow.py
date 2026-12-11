@@ -25,16 +25,17 @@ from shared.process_control import terminate_command_tree
 
 
 ROOT = Path(__file__).resolve().parents[2]
-STAGES = ('keyword_research', 'category_layout', 'review_download', 'market_research',
+STAGES = ('source_images', 'keyword_research', 'category_layout', 'review_download', 'market_research',
           'competitor_basics', 'review_analysis', 'market_narrative', 'final')
 SCOPES = {
     'full': STAGES,
-    'market': ('keyword_research', 'category_layout', 'market_research', 'market_narrative', 'final'),
+    'market': ('source_images', 'keyword_research', 'category_layout', 'market_research', 'market_narrative', 'final'),
     'keywords': ('keyword_research', 'final'),
     'reviews': ('review_download', 'review_analysis', 'final'),
     'competitor': ('review_download', 'competitor_basics', 'review_analysis', 'final'),
 }
 DOCS = {
+    'source_images': 'docs/source_images.md',
     'keyword_research': 'docs/runtime_operations.md',
     'category_layout': 'docs/market_research_category_section_rules.md',
     'review_download': 'docs/review_prefetch.md',
@@ -97,7 +98,7 @@ def run_lock(directory):
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def workbook_context(path, site=None):
+def workbook_context(path, site=None, *, image_preflight=False):
     """两组ASIN分别保序去重；商品源逐格指纹用于拒绝串批检查点。"""
     from competitor_analysis.populate_basics import competitor_asins
     book = load_workbook(path, rich_text=True)
@@ -113,12 +114,20 @@ def workbook_context(path, site=None):
         cells = []
         source_asins = set()
         if source is not None:
+            from shared.source_images import image_column
+            try:
+                display_column = image_column(source)
+            except ValueError:
+                display_column = None
             asin_columns = [c.column for c in source[1] if str(c.value or '').strip().upper() == 'ASIN']
             for row in source:
                 for cell in row:
                     if cell.row > 1 and cell.column in asin_columns and gates.ASIN_PATTERN.fullmatch(str(cell.value or '').upper()):
                         source_asins.add(str(cell.value).upper())
                     link = cell.hyperlink.target if cell.hyperlink else ''
+                    # 展示图片的载体允许由URL/空格改成嵌图，主图网址等其它源字段仍纳入指纹。
+                    if image_preflight and cell.row > 1 and cell.column == display_column:
+                        continue
                     # 关键词入口会把原生单元格图片转换为浮动图；图片公式不属于商品业务字段。
                     if cell.data_type == 'f' and 'DISPIMG(' in str(cell.value).upper():
                         continue
@@ -137,7 +146,7 @@ def new_run(source, directory, scope='full', site=None, postal=None):
     source, directory = Path(source).resolve(), Path(directory).resolve()
     if (directory / 'workflow.json').exists():
         raise ValueError('批次已存在，请使用 run 续跑；新批次使用新目录')
-    context = workbook_context(source, site)
+    context = workbook_context(source, site, image_preflight=scope in {'full', 'market'})
     required = SCOPES[scope]
     if scope in {'full', 'market'} and not context['source_asin_count']:
         raise ValueError('本批商品数据源为空，不能启动完整市场业务')
@@ -154,6 +163,7 @@ def new_run(source, directory, scope='full', site=None, postal=None):
              'created_at': now(), 'status': 'pending', 'source': str(source), 'source_sha256': sha(source),
              'snapshot': str(snapshot), 'context': context, 'postal_code': postal or get_marketplace(context['site']).postal_code,
              'current_workbook': str(snapshot), 'python': sys.executable,
+             'source_image_preflight': scope in {'full', 'market'},
              'stages': {s: {'status': 'pending', 'attempts': []} for s in required}}
     write_json(directory / 'workflow.json', state)
     workflow = Workflow(directory)
@@ -276,12 +286,16 @@ class Workflow:
     def validate(self, stage, result):
         path = self.path(result.get('workbook', self.state['current_workbook']))
         gates.validate_zip_package(path)
-        context = workbook_context(path, self.state['context']['site'])
+        context = workbook_context(path, self.state['context']['site'],
+                                   image_preflight=self.state.get('source_image_preflight', False))
         if context != self.state['context']:
             raise ValueError('检查点的商品源或两组ASIN与本批不一致，禁止复用')
         files = {str(path): sha(path)}
         extra = {}
-        if stage == 'keyword_research':
+        if stage == 'source_images':
+            from shared.source_images import validate_source_images
+            validate_source_images(path)
+        elif stage == 'keyword_research':
             extra['keyword_gaps'] = {}
             status_file = self.path(result['keyword_status']) if result.get('keyword_status') else None
             gates.validate_keyword_research(path, keyword_status=status_file)
@@ -322,6 +336,9 @@ class Workflow:
 
     def validate_final(self, path):
         scope = self.state['scope']
+        if 'source_images' in self.state['stages']:
+            from shared.source_images import validate_source_images
+            validate_source_images(path)
         analyses = load_analyses(self.state.get('analyses', []))
         if scope == 'full':
             gates.validate_final_package(path, template_path=Path(self.state['snapshot']), review_analyses=analyses)
@@ -419,6 +436,12 @@ class Workflow:
     def defaults(self, stage, attempt):
         python = self.state['python']
         current = self.state['current_workbook']
+        if stage == 'source_images':
+            output = attempt / 'source-images.xlsx'
+            return {'commands': [{'argv': [python, '-m', 'shared.source_images',
+                    '--workbook', current, '--output', str(output), '--cache-dir', str(self.directory / 'source-image-cache'),
+                    '--site', self.state['context']['site'], '--postal-code', self.state['postal_code']]}],
+                    'workbook': str(output)}
         if stage == 'keyword_research':
             output = attempt / 'keywords.xlsx'
             return {'commands': [{'argv': [python, 'scripts/run_workflow.py', '--source', current,

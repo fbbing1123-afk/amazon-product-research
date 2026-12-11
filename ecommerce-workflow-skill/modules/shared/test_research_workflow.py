@@ -53,6 +53,8 @@ class ResearchWorkflowTests(unittest.TestCase):
 
     def test_missing_ai_task_stays_incomplete_and_forbids_skipping(self):
         flow = new_run(self.source, self.directory)
+        with patch('shared.source_images.validate_source_images'):
+            flow.accept('source_images', {'workbook': flow.state['snapshot']})
         with patch('shared.quality_gates.validate_keyword_research'):
             flow.accept('keyword_research', {'workbook': flow.state['snapshot']})
         self.assertEqual(2, flow.drive())
@@ -126,7 +128,7 @@ class ResearchWorkflowTests(unittest.TestCase):
         book.save(wrong)
         book.close()
         with self.assertRaisesRegex(ValueError, '不一致'):
-            flow.accept('keyword_research', {'workbook': str(wrong)})
+            flow.accept('source_images', {'workbook': str(wrong)})
 
     def test_explicit_reset_retains_outputs_and_does_not_mark_full_complete(self):
         flow = new_run(self.source, self.directory, 'keywords')

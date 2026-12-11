@@ -26,6 +26,8 @@
 
 ## 当前流程
 
+完整及市场流程首先[检查并补齐数据源图片](ecommerce-workflow-skill/docs/source_images.md)，已有图不重复下载。缺图优先使用源表同ASIN图片和该行商品主图链接，必要时才访问商品页；保留原文件，补图不改变单元格大小。也可独立使用 `scripts/repair_source_images.py` 修复UK/US等站点导出表。
+
 由当前Codex负责[异常诊断与自主恢复](ecommerce-workflow-skill/docs/ai_recovery.md)：脚本出错后继续查看日志、页面和文件，选择恢复方法、换工具或定点补跑；无需把每种临时异常都写入脚本，不因普通故障立即让用户处理。确实解决不了或需要本人操作时才反馈。
 
 市场调研含关键词、数量占比前10个类目、12项指标和九张图；AI自动填写七处市场分析及总结，关键数字、判断和建议局部标红，见[分析规则](ecommerce-workflow-skill/docs/market_narrative.md)；本地生成集合链接，无200条截断。竞品默认最多2个同时开页及导出评论，等待期间截图填数，完成后补下一个；主图取网页高清原文件，类目图、主图及三张市场报告截图先原尺寸浮动定位。全部填数结束后[统一嵌入图片](ecommerce-workflow-skill/docs/final_image_embedding.md)，不调整行高、列宽或合并区域。评价基于本批VP/Vine评论，全部原评论合并回唯一评价数据源。

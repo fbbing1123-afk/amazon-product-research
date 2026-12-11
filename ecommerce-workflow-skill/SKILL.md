@@ -9,7 +9,7 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 
 本项目采用当前最新版流程。用户不必选择版本。先读[使用指南](docs/使用指南.md)、[阶段执行顺序](docs/new_workflow_trial.md)，交付前读[验收规范](docs/delivery_checks.md)。只运行用户要求的范围；已有结果从检查点续跑。
 
-最新链路为：模板与数据源检查 → 关键词和类目布局 → 提前打开竞品页、同页取数并启动评论导出 → 导出等待期间截图和填数 → 本地集合链接及卖家精灵市场报告 → 本批评价分析 → 合并评价数据源 → 市场分析及总结回填 → 浮动检查点验收 → 全图嵌入单元格 → 最终验收。
+最新链路为：模板与数据源检查 → 数据源图片检查与补齐 → 关键词和类目布局 → 提前打开竞品页、同页取数并启动评论导出 → 导出等待期间截图和填数 → 本地集合链接及卖家精灵市场报告 → 本批评价分析 → 合并评价数据源 → 市场分析及总结回填 → 浮动检查点验收 → 全图嵌入单元格 → 最终验收。
 
 使用[统一调度入口](docs/research_orchestration.md) `scripts/run_research.py start` 建立本批、调度模块和保存真实日志。脚本阶段直接执行；需要当前AI的阶段写入next-task.json，AI继续处理并用run/accept交回产物，不因待办再次请求开始授权。返回2表示尚需AI任务，返回1表示失败，均不能报完整交付。完整full范围不能跳过评价和来源验收。原有模块仍可独立调用；已有成功成果通过accept导入验收，不能伪称本次执行。`scripts/run_workflow.py` 只可用明确的 `--steps keyword_research` 复用关键词阶段，不能不带步骤参数执行，也不能用它的旧类目、市场、评论阶段代替本流程。不执行独立市场分析页、Sorftime采集、旧差评缓存、旧竞品总后处理、差评透视或切片器；全部填数结束后执行最终图片嵌入。
 
@@ -50,6 +50,7 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 | 当前任务 | 读取的说明与入口 |
 | --- | --- |
 | 完整调度、单项范围、日志与断点续跑 | [统一调度](docs/research_orchestration.md)；`scripts/run_research.py` 的start/run/accept/status/reset |
+| 运行前检查及补齐整个商品源的图片 | [源图片前置处理](docs/source_images.md)；完整/市场范围自动执行，独立入口 `scripts/repair_source_images.py` |
 | 阶段衔接、监控和续跑 | [执行顺序](docs/new_workflow_trial.md)、[运行说明](docs/runtime_operations.md) |
 | Amazon已知确认页 | [确认页接入](docs/amazon_checkpoint.md)；同步/异步业务内处理，恢复后核验原目标 |
 | 卖家精灵插件掉线 | [自动登录](docs/sellersprite_plugin_login.md)；同步/异步共用恢复，使用已填凭据，已有导出不重复点击 |

@@ -79,14 +79,15 @@ async def selected_asin(page):
     return next(iter(distinct)) if values and len(distinct) == 1 else None
 
 
-async def collect_main_image(page, asin, directory, timeout_ms=15000, postal_code=None):
+async def collect_main_image(page, asin, directory, timeout_ms=15000, postal_code=None, expected_url=None):
     """处理确认后读取当前选中ASIN主图，不重新触发评论下载。"""
     asin = asin_from_input(asin)
+    target_url = expected_url or f'https://www.amazon.com/dp/{asin}'
     if is_amazon_access_url(page.url):
-        await ensure_amazon_access_async(page, expected_url=f'https://www.amazon.com/dp/{asin}')
+        await ensure_amazon_access_async(page, expected_url=target_url)
     if asin_from_input(page.url) != asin:
         raise ValueError('主图页面ASIN与目标不一致')
-    await ensure_amazon_access_async(page, expected_url=f'https://www.amazon.com/dp/{asin}')
+    await ensure_amazon_access_async(page, expected_url=target_url)
     hero = page.locator('#landingImage')
     await hero.wait_for(state='visible', timeout=timeout_ms)
     if await hero.count() != 1:
