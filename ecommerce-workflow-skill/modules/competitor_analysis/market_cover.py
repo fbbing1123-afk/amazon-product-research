@@ -66,7 +66,7 @@ def copy_first_product_image(workbook, output):
         # 竞品列按从左到右排列，不能使用数据源或图片关系的存储顺序。
         row = find_label_row(competitor, '产品图')
         link_row = find_label_row(competitor, '详情页链接')
-        from competitor_analysis.collect_basic_facts import asin_from_input
+        from shared.product_identity import product_asin as asin_from_input
         links = []
         for cell in competitor[link_row]:
             try:

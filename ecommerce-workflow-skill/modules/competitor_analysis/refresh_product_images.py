@@ -18,7 +18,7 @@ from openpyxl.drawing.image import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from competitor_analysis.annotate_review_export import worksheet_part, children
 from competitor_analysis.collect_product_images import validate_asset
-from competitor_analysis.collect_basic_facts import asin_from_input
+from shared.product_identity import product_asin as asin_from_input
 from competitor_analysis.populate_basics import competitor_asins, find_label_row, fit_image_to_cell
 
 MAIN='http://schemas.openxmlformats.org/spreadsheetml/2006/main'

@@ -9,7 +9,7 @@ from zipfile import ZipFile
 from openpyxl import load_workbook
 from openpyxl.utils import column_index_from_string, get_column_letter
 from competitor_analysis.collect_basic_facts import (
-    ALL_FIELDS, PANEL, asin_from_input, normalize_alexa_questions,
+    ALL_FIELDS, PANEL, normalize_alexa_questions,
     normalize_selling_points, parse_plugin_panel, read_source, resolve_product,
 )
 from competitor_analysis.annotate_review_export import worksheet_part, children, element
@@ -19,9 +19,11 @@ from market_analysis.excel_market_report import find_source_sheet
 from shared.sellersprite_plugin_login import (
     LOGIN_PROMPT, ensure_sellersprite_plugin_login_async, sellersprite_plugin_login_required_async,
 )
+from shared.product_identity import product_asin as asin_from_input, product_url, site_from_product_url
+from shared.marketplaces import get_marketplace
 
 
-def source_candidates(workbook, asins):
+def source_candidates(workbook, asins, site='US'):
     """显式选商品源页，避免把合并后的评价数据源误认为商品数据。"""
     book = load_workbook(workbook, read_only=True, data_only=True)
     try:
@@ -33,7 +35,18 @@ def source_candidates(workbook, asins):
         book.close()
     # 品牌按文字读取，不能经过销量/价格的数值转换。
     from competitor_analysis.brand import normalize_brand
-    result=read_source(workbook,asins,name,ALL_FIELDS)
+    fields = {**ALL_FIELDS, 'price':f'价格({get_marketplace(site).currency_symbol})'}
+    # 复用旧模板表头时仅选择唯一价格列，数值不作汇率换算，站点沿用已核验商品链接。
+    book=load_workbook(workbook,read_only=True,data_only=True)
+    try:
+        headers=[str(c.value or '').strip() for c in book[name][1]]
+        if fields['price'] not in headers:
+            prices=[h for h in headers if re.fullmatch(r'价格(?:\([^)]*\))?',h)]
+            if len(prices)==1:
+                fields['price']=prices[0]
+    finally:
+        book.close()
+    result=read_source(workbook,asins,name,fields)
     book=load_workbook(workbook,read_only=True,data_only=True)
     try:
         sheet=book[name]
@@ -54,7 +67,9 @@ def source_candidates(workbook, asins):
 
 async def collect_same_page(page, asin, candidates):
     """不新建CDP连接，不再次导航；仅缺失字段读取当前商品。"""
-    source = resolve_product(asin, candidates, fields=ALL_FIELDS)
+    site = site_from_product_url(page.url)
+    fields = {**ALL_FIELDS, 'price':f'价格({get_marketplace(site).currency_symbol})'}
+    source = resolve_product(asin, candidates, fields=fields)
     needed = [key for key, item in source['fields'].items() if item['source']=='missing']
     observation = {'url':page.url, 'observed_at':None, 'fields':{}}
     if any(key in needed for key in ('monthly_sales','price','listed_at')):
@@ -64,9 +79,9 @@ async def collect_same_page(page, asin, candidates):
             text = await page.locator(PANEL).inner_text(timeout=3000)
             if LOGIN_PROMPT.search(text) or await sellersprite_plugin_login_required_async(page, PANEL):
                 await ensure_sellersprite_plugin_login_async(
-                    page, PANEL, expected_url=f'https://www.amazon.com/dp/{asin}')
+                    page, PANEL, expected_url=product_url(asin, site))
                 text = await page.locator(PANEL).inner_text(timeout=3000)
-            observation = parse_plugin_panel(text, asin, page.url)
+            observation = parse_plugin_panel(text, asin, page.url, site=site)
             signature = [observation['fields'][key]['value'] for key in needed if key != 'selling_points']
             if signature == previous and all(v is not None for v in signature):
                 break
@@ -84,7 +99,7 @@ async def collect_same_page(page, asin, candidates):
         observation['fields']['selling_points'] = {'value':value,'raw':value,'label':'About this item','source':'amazon_product_page'}
     if asin_from_input(page.url)!=asin:
         raise ValueError('读取竞品证据时页面ASIN发生变化')
-    result = resolve_product(asin, candidates, lambda *_: observation, ALL_FIELDS)
+    result = resolve_product(asin, candidates, lambda *_: observation, fields)
     # 推荐问题只作为维度参考，不代表产品支持该功能，也不作为必填数值。
     questions = page.locator('#dpx-rex-nice-widget-container')
     value = None
@@ -105,7 +120,7 @@ def refresh_basic_cells(workbook, output, products):
     try:
         sheet = next(s for s in book if s.title.endswith('竞品分析'))
         asins, updates = competitor_asins(sheet), {}
-        labels = {'monthly_sales':('月销量','销量'), 'price':('价格($)','价格()','价格'), 'listed_at':('上架时间',)}
+        labels = {'monthly_sales':('月销量','销量'), 'price':('价格($)','价格(£)','价格(€)','价格(CA$)','价格()','价格'), 'listed_at':('上架时间',)}
         for asin, product in products.items():
             if asin not in asins or product.get('asin') != asin:
                 raise ValueError('竞品基础数据商品归属不一致')

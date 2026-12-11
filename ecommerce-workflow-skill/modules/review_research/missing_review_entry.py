@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
+from shared.product_identity import site_from_product_url
 
 SOURCE = 'sellersprite_no_review_download_entry'
 AVAILABILITY = 'no_download_entry'
@@ -17,13 +18,14 @@ def read_notice(path, asin):
         raise ValueError('插件入口观察记录必须是对象')
     url = urlparse(data.get('page_url', ''))
     observed = datetime.fromisoformat(data.get('observed_at', '').replace('Z', '+00:00'))
+    site = site_from_product_url(data.get('page_url', ''))
     if (data.get('source') != SOURCE or data.get('asin') != asin or data.get('plugin_asin') != asin
-            or url.scheme != 'https' or url.netloc != 'www.amazon.com' or url.path != f'/dp/{asin}'
+            or url.scheme != 'https' or url.path != f'/dp/{asin}'
             or url.fragment or data.get('plugin_ready') is not True
             or type(data.get('entry_count')) is not int or data['entry_count'] != 0
             or observed.tzinfo is None):
         raise ValueError('缺少目标商品插件正常但无评论下载入口的记录')
-    return {'schema':'sellersprite-reviews.v1', 'asin':asin, 'site':'US', 'source':SOURCE,
+    return {'schema':'sellersprite-reviews.v1', 'asin':asin, 'site':site, 'source':SOURCE,
             'source_file':str(path), 'source_sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
             'review_availability':AVAILABILITY, 'review_count':0, 'headers':[], 'reviews':[],
             'translation':{'columns_present':False, 'complete':True, 'not_applicable':True,

@@ -15,8 +15,10 @@ from shared.sellersprite_plugin_login import (
 )
 
 from review_research.download_sellersprite_reviews import (
-    DownloadDiagnostics, NamedDownload, NeedsUserAction, PANEL, asin_from_input, export_status, now_iso, read_export, write_json,
+    DownloadDiagnostics, NamedDownload, NeedsUserAction, PANEL, export_status, now_iso, read_export, write_json,
 )
+from shared.product_identity import product_asin as asin_from_input, product_url, site_from_product_url
+from shared.marketplaces import amazon_postal_code_matches
 
 
 class DownloadRouter:
@@ -88,25 +90,27 @@ class DownloadRouter:
             await self.session.detach()
 
 
-async def check_product(page, asin, postal_code, log=None):
+async def check_product(page, asin, postal_code, log=None, site='US'):
     """处理确认后核验目标、邮编和插件，不重复启动导出。"""
     try:
-        await ensure_amazon_access_async(page, expected_url=f'https://www.amazon.com/dp/{asin}', log=log)
+        await ensure_amazon_access_async(page, expected_url=product_url(asin, site), log=log)
     except AmazonAccessRequired as error:
         await page.bring_to_front()
         raise NeedsUserAction(str(error)) from error
     if asin_from_input(page.url) != asin:
         raise ValueError('商品页ASIN与当前下载目标不一致')
+    if site_from_product_url(page.url) != site:
+        raise ValueError('商品页站点与本批下载站点不一致')
     panel = page.locator(PANEL)
     await panel.wait_for(state='visible', timeout=45000)
     try:
         await ensure_sellersprite_plugin_login_async(
-            page, PANEL, expected_url=f'https://www.amazon.com/dp/{asin}', log=log)
+            page, PANEL, expected_url=product_url(asin, site), log=log)
     except AmazonAccessRequired as error:
         await page.bring_to_front()
         raise NeedsUserAction(str(error)) from error
     location = await page.locator('#glow-ingress-line2').inner_text(timeout=10000)
-    if postal_code not in location:
+    if not amazon_postal_code_matches(location, postal_code):
         raise ValueError(f'配送邮编不符：{location}')
     text = await panel.inner_text(timeout=5000)
     found = re.search(r'ASIN\s*[:：]\s*([A-Z0-9]{10})\b', text, re.I)
@@ -130,7 +134,7 @@ async def save_export(path, asin, run_dir, seconds):
 
 async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, blocked_event,
                        log, timeout=600, postal_code='10001', page=None, collect_facts=None, on_prepared=None,
-                       page_owned=False):
+                       page_owned=False, site='US'):
     tracker, complete, prepared, evidence_complete = None, False, False, True
     try:
         async with ui_lock:
@@ -142,13 +146,13 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
                 await ensure_amazon_access_async(pending_page, log=log)
             if page is None:
                 page = track_task_page(await context.new_page(), '竞品评论预取')
-                await goto_amazon_async(page, f'https://www.amazon.com/dp/{asin}', log=log)
+                await goto_amazon_async(page, product_url(asin, site), log=log)
                 log('product_opened', asin=asin)
             elif page_owned:
                 track_task_page(page, '竞品评论预取')
             # 插件首次注入需要前台页，启动完成后才允许转为后台下载。
             await page.bring_to_front()
-            panel = await check_product(page, asin, postal_code, log=log)
+            panel = await check_product(page, asin, postal_code, log=log, site=site)
             button = panel.get_by_text('评论下载', exact=True)
             no_entry = None
             if await button.count() == 0:
@@ -197,7 +201,7 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
             if is_amazon_access_url(page.url):
                 async with ui_lock:
                     await page.bring_to_front()
-                    panel = await check_product(page, asin, postal_code, log=log)
+                    panel = await check_product(page, asin, postal_code, log=log, site=site)
                 log('review_access_resumed', asin=asin)
             if tracker.error:
                 raise ValueError(tracker.error)
@@ -209,19 +213,23 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
             requires_login = False
             try:
                 text = await panel.inner_text(timeout=2000)
+                if '评论收集失败' in text and re.search(r'需要登录\s*(?:亚马逊|Amazon)', text, re.I):
+                    raise NeedsUserAction('评论导出提示需要Amazon买家登录，插件本身仍正常；保留原页后恢复')
                 requires_login = bool(LOGIN_PROMPT.search(text)) or await sellersprite_plugin_login_required_async(page, PANEL)
                 progress = re.search(r'下载中\s*\.{0,3}\s*\d+%', text)
                 if progress and progress[0] != last_progress:
                     last_progress = progress[0]
                     last_activity = time.monotonic()
                     log('review_progress', asin=asin, progress=last_progress)
+            except NeedsUserAction:
+                raise
             except Exception:
                 # 后台页偶发DOM超时不能冒充下载失败，以浏览器下载事件为准。
                 pass
             if requires_login:
                 # 登录恢复必须使用原UI锁；失败向外传递，不能被后台DOM容错吞掉。
                 async with ui_lock:
-                    panel = await check_product(page, asin, postal_code, log=log)
+                    panel = await check_product(page, asin, postal_code, log=log, site=site)
                 last_activity = time.monotonic()
                 log('review_plugin_login_resumed', asin=asin)
             if time.monotonic() - last_activity >= min(180, timeout):
@@ -233,7 +241,7 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
         path = tracker.completed_path()
         async with ui_lock:
             # 文件完成与页面恢复分别核验，不能把错商品的插件状态带到源文件归属。
-            await check_product(page, asin, postal_code, log=log)
+            await check_product(page, asin, postal_code, log=log, site=site)
         if asin_from_input(page.url) != asin:
             raise ValueError('下载期间商品页被切换，拒绝归属不明的文件')
         seconds = round(time.monotonic() - began, 3)

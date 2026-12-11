@@ -55,7 +55,8 @@ def market_sheet(book):
 def locate_narrative_regions(sheet):
     """按当前标签及实际合并图框找结论区，兼容关键词和类目增行。"""
     def label_cell(label):
-        matches = [cell for row in sheet for cell in row if normalize_label(cell.value) == normalize_label(label)]
+        labels={normalize_label(label.replace('$',symbol)) for symbol in ('$', '£', '€', 'CA$')}
+        matches = [cell for row in sheet for cell in row if normalize_label(cell.value) in labels]
         if len(matches) != 1:
             raise ValueError(f'{label}标签必须唯一')
         return matches[0]
@@ -133,6 +134,8 @@ def prepare_evidence(workbook, *, as_of, report_manifest=None):
         records = [r for r in read_rows(source) if re.fullmatch(r'[A-Z0-9]{10}', str(r.get('ASIN', '')).strip())]
         if not records or len({r['ASIN'] for r in records}) != len(records):
             raise ValueError('有效ASIN为空或重复')
+        from product_research.scripts.populate_market_summary import normalize_source_currency
+        records, _ = normalize_source_currency(book, records)
         metrics = compute_metrics(records)
         overview = {key: value for key, value in metrics.items()
                     if key not in {'ranked', 'sales_layers', 'price_buckets', 'review_buckets', 'anomalies'}}

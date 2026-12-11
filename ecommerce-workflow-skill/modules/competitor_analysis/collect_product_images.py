@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from competitor_analysis.collect_basic_facts import asin_from_input
+from shared.product_identity import product_asin as asin_from_input
 from review_research.download_sellersprite_reviews import now_iso, write_json
 
 IMAGE_HOSTS = {'m.media-amazon.com', 'images-na.ssl-images-amazon.com',
@@ -99,7 +99,8 @@ async def collect_main_image(page, asin, directory, timeout_ms=15000, postal_cod
         dynamic:el.getAttribute('data-a-dynamic-image'),src:el.getAttribute('src'),current:el.currentSrc,alt:el.alt})''')
     postal = page.locator('#glow-ingress-line2')
     postal_text = (await postal.inner_text()).strip() if await postal.count() == 1 else ''
-    if postal_code and postal_code not in postal_text:
+    from shared.marketplaces import amazon_postal_code_matches
+    if postal_code and not amazon_postal_code_matches(postal_text, postal_code):
         raise ValueError(f'主图页面配送邮编不符：{postal_text}')
     rating_node = page.locator('#acrPopover')
     count_node = page.locator('#acrCustomerReviewText')
@@ -206,13 +207,14 @@ async def collect_batch(asins, output_dir, endpoint, postal_code='10001'):
 
 
 def main():
+    from competitor_analysis.collect_basic_facts import asin_from_input as us_asin_from_input
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('items', nargs='+', help='ASIN或美国站商品链接，不要求在数据源中')
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--cdp', default=get_cdp_url())
     parser.add_argument('--postal-code', default='10001')
     args = parser.parse_args()
-    return asyncio.run(collect_batch(list(dict.fromkeys(asin_from_input(v) for v in args.items)), args.output_dir, args.cdp,
+    return asyncio.run(collect_batch(list(dict.fromkeys(us_asin_from_input(v) for v in args.items)), args.output_dir, args.cdp,
                                    args.postal_code))
 
 

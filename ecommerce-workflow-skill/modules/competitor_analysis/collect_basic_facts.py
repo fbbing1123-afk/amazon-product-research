@@ -27,6 +27,7 @@ sys.path.insert(0, str((Path(__file__).resolve().parent / "..").resolve()))
 from shared.browser_runtime import get_cdp_url
 from shared.amazon_access import AmazonAccessRequired, ensure_amazon_access, goto_amazon, pending_amazon_access_page
 from shared.sellersprite_plugin_login import ensure_sellersprite_plugin_login
+from shared.product_identity import product_asin, site_from_product_url
 
 def normalize_selling_points(value) -> str | None:
     """保留原始卖点内容，只清理空项和重复条目，不强行凑足或截断五条。"""
@@ -47,7 +48,7 @@ def normalize_selling_points(value) -> str | None:
 
 def read_page_selling_points(page, asin: str) -> dict:
     """只读取当前商品 About this item 的条目，不混入 A+、推荐商品或评论。"""
-    if asin_from_input(page.url) != asin:
+    if product_asin(page.url) != asin:
         raise ValueError("页面已跳转到其它 ASIN，拒绝串商品读取卖点")
     root = page.locator("#feature-bullets")
     value = None
@@ -58,7 +59,7 @@ def read_page_selling_points(page, asin: str) -> dict:
             expand.click(timeout=3000)
         if re.search(r"About this item", root.inner_text(timeout=3000), re.I):
             value = normalize_selling_points(root.locator("li").all_inner_texts())
-    if asin_from_input(page.url) != asin:
+    if product_asin(page.url) != asin:
         raise ValueError("读取卖点时商品发生变化，请重试")
     return {"value": value, "raw": value, "label": "About this item", "source": "amazon_product_page"}
 
@@ -144,7 +145,7 @@ def normalize_value(field: str, value):
         return None
     text = str(value).strip().replace(",", "")
     if field == "price":
-        text = re.sub(r"^(?:US\$|\$)\s*", "", text)
+        text = re.sub(r"^(?:US\$|CA\$|\$|£|€)\s*", "", text)
     if not re.fullmatch(r"\d+(?:\.\d+)?", text):
         return None
     number = float(text)
@@ -155,16 +156,18 @@ def normalize_value(field: str, value):
     return number if number > 0 else None
 
 
-def parse_plugin_panel(text: str, expected_asin: str, page_url: str) -> dict:
+def parse_plugin_panel(text: str, expected_asin: str, page_url: str, site='US') -> dict:
     """只解析当前商品插件区域，避免误取推荐商品、均价或子体销量。"""
-    if asin_from_input(page_url) != expected_asin:
+    if product_asin(page_url) != expected_asin:
         raise ValueError("页面已跳转到其它 ASIN，拒绝串商品取数")
+    if site_from_product_url(page_url) != site:
+        raise ValueError('商品页面站点与本批站点不一致')
     identifiers = set(re.findall(r"\bASIN\s*[:：]\s*([A-Z0-9]{10})\b", text, re.I))
     if {value.upper() for value in identifiers} != {expected_asin}:
         raise ValueError("插件 ASIN 缺失或与目标不一致，可能尚未加载完成")
     patterns = {
         "monthly_sales": r"近\s*30\s*天销量\s*[（(]父体[）)]\s*[:：]\s*([^\s]+)",
-        "price": r"(?:^|\n)\s*价格\s*[:：]\s*((?:US)?\$?\s*[\d,.]+)",
+        "price": r"(?:^|\n)\s*价格\s*[:：]\s*((?:(?:US|CA)?\$|£|€)?\s*[\d,.]+)",
         "listed_at": r"上架时间\s*[:：]\s*(\d{4}[-/]\d{1,2}[-/]\d{1,2})",
     }
     labels = {"monthly_sales": "近30天销量(父体)", "price": "价格", "listed_at": "上架时间"}

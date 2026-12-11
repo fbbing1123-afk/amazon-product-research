@@ -229,7 +229,9 @@ async def run(args):
     results = json.loads(manifest_path.read_text(encoding='utf-8')) if manifest_path.exists() else {}
     wb = load_workbook(args.input, rich_text=True)
     ws = next(ws for ws in wb if ws.title.endswith('市场调研'))
-    items = list(iter_category_rows(ws))[args.start:args.start + args.limit]
+    from shared.asin_collection_links import infer_workbook_site
+    site = getattr(args, 'site', None) or infer_workbook_site(wb)[0]
+    items = list(iter_category_rows(ws, site=site))[args.start:args.start + args.limit]
     failed = False
     try:
         async with async_playwright() as runtime:
@@ -291,6 +293,7 @@ def main():
     parser.add_argument('--capture-only',action='store_true')
     parser.add_argument('--image-dir',type=Path,required=True)
     parser.add_argument('--postal-code',default='10001')
+    parser.add_argument('--site',choices=['US','UK','DE','FR','CA'])
     parser.add_argument('--cdp',default=get_cdp_url())
     parser.add_argument('--start',type=int,default=0)
     parser.add_argument('--limit',type=int,default=5)

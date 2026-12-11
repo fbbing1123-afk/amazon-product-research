@@ -33,6 +33,18 @@ METRICS = {
 }
 
 
+def normalize_source_currency(workbook, records):
+    """按商品链接站点统一本批统计货币标签，原工作簿和金额值保持。"""
+    from shared.asin_collection_links import infer_workbook_site
+    from shared.marketplaces import get_marketplace
+    site, site_origin = infer_workbook_site(workbook)
+    from market_analysis.excel_market_report import infer_currency_symbol
+    symbol = get_marketplace(site).currency_symbol if site_origin != 'default_us' else infer_currency_symbol(records)
+    # 商品链接确定实际站点，模板残留货币表头仅在本批统计副本中规范，不改原源表及金额。
+    records = [{re.sub(r'\([^)]*\)$',f'({symbol})',str(k)) if any(str(k).startswith(p+'(') for p in ('价格','月销售额','子体销售额')) else k:v for k,v in row.items()} for row in records]
+    return records, site
+
+
 def prepare_inputs(workbook, output_dir):
     """只统计有效ASIN，排除模板尾部的空行，并保留统计来源。"""
     records = [row for row in read_rows(find_source_sheet(workbook))
@@ -40,7 +52,9 @@ def prepare_inputs(workbook, output_dir):
     asins = [row["ASIN"] for row in records]
     if not asins or len(asins) != len(set(asins)):
         raise ValueError("有效ASIN为空或重复，停止统计")
+    records, site = normalize_source_currency(workbook, records)
     metrics = compute_metrics(records)
+    metrics.update(site=site, source_asin_count=len(records))
     metrics["avg_revenue"] = metrics["total_revenue"] / metrics["sample_count"] if metrics["sample_count"] else 0
     output_dir.mkdir(parents=True, exist_ok=True)
     for name, payload in (("source_records.json", {"source_records": records}), ("market_metrics.json", metrics)):
@@ -52,8 +66,9 @@ def fill_summary(worksheet, metrics):
     """每次按唯一指标标签找右侧结果格，遇到结论合并区域时拒绝写入。"""
     written = {}
     for label, key in METRICS.items():
+        plain_label = re.sub(r'\([^)]*\)', '', label)
         matches = [cell for row in worksheet for cell in row
-                   if re.sub(r"\s+", "", str(cell.value or "")) == label]
+                   if re.sub(r'\([^)]*\)', '', re.sub(r"\s+", "", str(cell.value or ""))) == plain_label]
         if len(matches) != 1:
             raise ValueError(f"整体销售指标标签不唯一：{label}")
         source = matches[0]

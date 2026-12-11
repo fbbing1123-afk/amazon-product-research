@@ -359,9 +359,12 @@ def validate_competitor_title_format(path: Path, template_path: Path) -> GateRep
 
         target_title = target["A1"]
         template_title = template["A1"]
-        if text(target_title.value) != text(template_title.value):
+        from shared.asin_collection_links import infer_workbook_site
+        from shared.product_identity import title_for_site
+        expected_title=title_for_site(template_title.value,infer_workbook_site(template_wb)[0])
+        if text(target_title.value) != text(expected_title):
             failures.append("竞品分析标题文本与原模板不一致")
-        if rich_text_signature(target_title.value) != rich_text_signature(template_title.value):
+        if rich_text_signature(target_title.value) != rich_text_signature(expected_title):
             failures.append("竞品分析标题富文本字体或分段格式与原模板不一致")
         if cell_format_signature(target_title) != cell_format_signature(template_title):
             failures.append("竞品分析标题首行字体、填充、对齐或边框与原模板不一致")
@@ -419,9 +422,12 @@ def validate_keyword_research(path: Path, *, keyword_status: Path | None = None)
             failures.append("找不到关键词表头或类目分区起点")
             raise QualityGateError("keyword_research", failures)
         rows = list(range(header_row + 1, next_section))
+        image_evidence = sheet_image_evidence(path, workbook, sheet)
+        # 分区前的纯空白间隔行不是关键词；内部空行及残留图/数据仍须检查。
+        while rows and all(sheet.cell(rows[-1], c).value in (None, '') for c in range(1, 10)) and (rows[-1], 2) not in image_evidence:
+            rows.pop()
         if not rows:
             failures.append("关键词区域没有数据行")
-        image_evidence = sheet_image_evidence(path, workbook, sheet)
         names = {keyword_key(sheet.cell(row, 1).value) for row in rows}
         if set(gaps) - names:
             failures.append('关键词失败清单包含当前表中不存在的关键词')

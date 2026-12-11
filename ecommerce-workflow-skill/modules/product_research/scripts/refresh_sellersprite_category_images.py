@@ -44,7 +44,8 @@ def refresh_images(workbook,output,results,*,allow_partial=False):
     try:
         sheet=next(s for s in book if s.title.endswith('市场调研'))
         name=sheet.title
-        items=list(iter_category_rows(sheet))
+        from shared.asin_collection_links import infer_workbook_site
+        items=list(iter_category_rows(sheet, site=infer_workbook_site(book)[0]))
     finally:
         book.close()
     selected={item['row']:results[item['url']] for item in items if item['url'] in results}

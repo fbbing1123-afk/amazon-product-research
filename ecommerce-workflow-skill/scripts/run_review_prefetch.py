@@ -27,6 +27,9 @@ from review_research.prefetch_sellersprite_reviews import DownloadRouter, prefet
 from shared.browser_runtime import get_cdp_url
 from shared.amazon_access import AmazonAccessRequired, ensure_amazon_access_async, pending_amazon_access_page
 from shared.quality_gates import validate_category_research, validate_zip_package
+from shared.asin_collection_links import infer_workbook_site
+from shared.marketplaces import get_marketplace
+from shared.product_identity import product_asin as asin_from_input, product_url
 
 
 def read_plan(args):
@@ -37,7 +40,7 @@ def read_plan(args):
         asins = list(dict.fromkeys(asin_from_input(a) for a in args.asins)) if args.asins else competitors
         if not asins or not set(asins) <= set(competitors):
             raise ValueError('预取商品必须来自当前竞品页')
-        categories = list(iter_category_rows(next(s for s in book if s.title.endswith('市场调研'))))
+        categories = list(iter_category_rows(next(s for s in book if s.title.endswith('市场调研')), site=getattr(args, 'site', 'US')))
         end = args.category_start + args.category_limit if args.category_limit is not None else None
         selected = [] if args.skip_categories else categories[args.category_start:end]
         if not selected and not args.skip_categories:
@@ -61,8 +64,9 @@ def overlap_evidence(events):
 
 
 async def execute(args):
+    args.site = getattr(args, 'site', None) or 'US'
     asins, categories, partial = read_plan(args)
-    candidates = await asyncio.to_thread(source_candidates, args.workbook, asins)
+    candidates = await asyncio.to_thread(source_candidates, args.workbook, asins, args.site)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix='review-prefetch-', dir=args.output_dir)).resolve()
     print(f'试跑目录：{directory}', flush=True)
@@ -97,7 +101,8 @@ async def execute(args):
     async def collect_facts(page, asin):
         # 复用正在导出的商品页，主图独立取证，基础字段失败也保留已取到的图片。
         try:
-            asset = await collect_main_image(page, asin, directory/'product-images', postal_code=args.postal_code)
+            asset = await collect_main_image(page, asin, directory/'product-images', postal_code=args.postal_code,
+                                             expected_url=product_url(asin, args.site))
         except Exception as error:
             asset = {'asin':asin, 'status':'failed', 'error':str(error)}
         try:
@@ -119,7 +124,7 @@ async def execute(args):
                     async with slots:
                         result = await prefetch_one(context, router, asin, directory, ui_lock, ready, blocked,
                                                     log, args.download_timeout, args.postal_code,
-                                                    collect_facts=collect_facts, on_prepared=on_prepared)
+                                                    collect_facts=collect_facts, on_prepared=on_prepared, site=args.site)
                         manifest['reviews'][asin] = result
                         checkpoint()
                 async def reviews():
@@ -250,10 +255,17 @@ def main():
     parser.add_argument('--skip-metrics', action='store_true', help='定点恢复时复用已完成的整体指标')
     parser.add_argument('--max-downloads', type=int, default=2, help='同时开页及导出的商品上限，默认2；完成后再补下一个')
     parser.add_argument('--download-timeout', type=float, default=600, help='每商品总等待上限；连续180秒无新进度提前退出')
-    parser.add_argument('--postal-code', default='10001')
+    parser.add_argument('--site', choices=['US','UK','DE','FR','CA'])
+    parser.add_argument('--postal-code')
     parser.add_argument('--cdp', default=get_cdp_url())
     parser.add_argument('--product-image-display', choices=['fit','original'], default='original', help='默认原尺寸浮动放置，控制表内显示尺寸')
     args = parser.parse_args()
+    book = load_workbook(args.workbook, read_only=True)
+    try:
+        args.site = args.site or infer_workbook_site(book)[0]
+    finally:
+        book.close()
+    args.postal_code = args.postal_code or get_marketplace(args.site).postal_code
     if (args.max_downloads is not None and args.max_downloads < 1) or args.category_start < 0 or (args.category_limit is not None and args.category_limit < 1):
         parser.error('并发下载数须为正数，类目起点非负且数量为正数')
     if not 0 < args.download_timeout < float('inf'):

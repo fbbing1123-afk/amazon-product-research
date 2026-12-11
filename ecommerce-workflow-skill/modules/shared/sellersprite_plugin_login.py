@@ -11,7 +11,7 @@ from shared.marketplaces import url_belongs_to_amazon
 
 
 LOGIN_ROOT = '#main-sellersprite-extension'
-LOGIN_PROMPT = re.compile(r'需要登录|请先登录|未登录')
+LOGIN_PROMPT = re.compile(r'需要登录(?!\s*(?:亚马逊|Amazon))|请先登录(?!\s*(?:亚马逊|Amazon))|未登录', re.I)
 
 
 class SellerspriteLoginRequired(AmazonAccessRequired):
@@ -31,7 +31,7 @@ PROBE = r'''selector => {
   // 详情侧栏可能仅显示星号；真正登录提示在顶部概览或主要流量词区域。
   const areas = [...new Set([selector, '#seller-sprite-extension-quick-view-listing-page',
     '#seller-sprite-extension-main-relation'])].map(scope => [scope, document.querySelector(scope)]);
-  const expired = areas.filter(([, e]) => e && visible(e) && /需要登录|请先登录|未登录/.test(e.innerText));
+  const expired = areas.filter(([, e]) => e && visible(e) && /需要登录(?!\s*(?:亚马逊|Amazon))|请先登录(?!\s*(?:亚马逊|Amazon))|未登录/i.test(e.innerText));
   const entry = expired.find(([, e]) => [...e.querySelectorAll('*')]
     .some(child => visible(child) && child.innerText?.trim() === '立即登录'));
   const dialog = !!root && [...root.querySelectorAll('*')]

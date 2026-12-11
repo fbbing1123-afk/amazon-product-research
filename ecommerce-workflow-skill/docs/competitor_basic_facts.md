@@ -36,6 +36,8 @@ python modules/competitor_analysis/collect_basic_facts.py B000TEST01 B000TEST02 
 
 ## Alexa推荐问题与对比维度
 
+英国站等已配置站点按输入来源生成商品地址并核验身份，不用美国站地址代替；预取支持 `--site UK`，英国价格读取£。真实网页已核对但字段为N/A或未提供时，可保存 `availability: unavailable`、同款 `page_url`、`observed_at`、合法来源及具体 `reason`；回填显示“暂无数据/页面未提供”，不能当作0。普通未取到、未取证或登录失败仍按缺项处理。竞品标题同步实际站点，保留原富文本样式及ASIN。
+
 使用 `--fields alexa_questions` 读取当前商品页“Looking for specific info?”区域的推荐问题按钮，不发送问题给Alexa，也不改变原默认四字段选择。可与 `selling_points` 等字段同次采集。网页原文、ASIN、来源和时间按字段保留；未展示时返回缺失。
 
 结果中的 `question_evidence` 对相同问题归并并列出来源ASIN，`product_page_count` 仅表示该问题出现在多少个采集商品页，不能当作真实买家提问次数。分析阶段跨同类竞品归并近义问题，结合商品资料筛选最多5个对比维度；问题只用于发现关注点，具体产品答案必须另找证据。默认不将推荐问题直接写入Excel。

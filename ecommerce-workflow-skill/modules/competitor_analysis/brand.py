@@ -36,7 +36,7 @@ def fill_brand_row(sheet,column,record,fallback=None):
 
 async def collect_brand(page,asin,candidates):
     """复用当前商品页，先消费源字段，缺失时只看明确的品牌文案。"""
-    from competitor_analysis.collect_basic_facts import asin_from_input
+    from shared.product_identity import product_asin as asin_from_input
     if asin_from_input(page.url)!=asin: raise ValueError('品牌网页ASIN与目标不符')
     values=[item for item in candidates if normalize_brand(item.get('value'))]
     if len({item['value'] for item in values})>1:

@@ -21,7 +21,8 @@ MODULES_DIR = Path(__file__).resolve().parents[1]
 if str(MODULES_DIR) not in sys.path:
     sys.path.insert(0, str(MODULES_DIR))
 
-from review_research.download_sellersprite_reviews import asin_from_input, read_export, write_json
+from review_research.download_sellersprite_reviews import read_export, write_json
+from shared.product_identity import product_asin as asin_from_input
 from competitor_analysis.annotate_review_export import annotate_export
 from competitor_analysis.review_mentions import MENTION_SCOPE, format_report_point, mention_stats,report_points
 

@@ -121,7 +121,7 @@ def fill_basic_fact_rows(worksheet, column, record, fallback=None):
     """按模板标签定位新增三项，优先数据源，缺项才用已核验网页结果。"""
     definitions = (
         ("monthly_sales", "月销量", ("销量", "月销量")),
-        ("price", "价格($)", ("价格", "价格()", "价格($)")),
+        ("price", "价格($)", ("价格", "价格()", "价格($)", "价格(£)", "价格(€)", "价格(CA$)")),
         ("listed_at", "上架时间", ("上架时间",)),
     )
     for field, header, labels in definitions:
@@ -131,14 +131,32 @@ def fill_basic_fact_rows(worksheet, column, record, fallback=None):
             continue
         if len(matches) != 1:
             raise ValueError(f"基础字段标签不唯一：{header}")
-        value = normalize_value(field, record.get(header))
+        source_value = record.get(header)
+        if field == 'price' and source_value is None:
+            alternatives = [record[key] for key in ('价格(£)', '价格(€)', '价格(CA$)', '价格') if record.get(key) is not None]
+            if len(alternatives) > 1:
+                raise ValueError('价格来源币种不唯一，不能混用')
+            source_value = alternatives[0] if alternatives else None
+        value = normalize_value(field, source_value)
         if value is None:
             item = (fallback or {}).get(field)
             value = normalize_value(field, item.get("value") if isinstance(item, dict) else item)
+            # 已实际取证的平台缺失与尚未采集分开，未知值不写成零。
+            if value is None and isinstance(item, dict) and item.get('availability') == 'unavailable':
+                from shared.product_identity import product_asin
+                if (item.get('source') in ('sellersprite_plugin', 'amazon_product_page')
+                        and item.get('observed_at') and item.get('reason')
+                        and product_asin(item.get('page_url', '')) == record.get('ASIN')):
+                    value = '页面未提供' if field == 'listed_at' else '暂无数据'
         if value is None:
             raise ValueError(f"{record.get('ASIN', '')} 缺少{header}，请先完成网页补取")
         label = matches[0]
-        label.value = header
+        if field == 'price' and record.get('商品详情页链接'):
+            from shared.product_identity import site_from_product_url
+            from shared.marketplaces import get_marketplace
+            label.value = f"价格({get_marketplace(site_from_product_url(str(record['商品详情页链接']))).currency_symbol})"
+        else:
+            label.value = header
         worksheet.cell(label.row, column).value = value
 
 
@@ -387,6 +405,9 @@ def populate(
             raise ValueError("工作簿缺少竞品分析页或数据源页。")
 
         asins = competitor_asins(competitor)
+        from shared.asin_collection_links import infer_workbook_site
+        from shared.product_identity import title_for_site
+        competitor['A1'].value=title_for_site(competitor['A1'].value,infer_workbook_site(workbook)[0])
         products = content.get("products") or {}
         if images_path is not None:
             assets = json.loads(images_path.read_text(encoding='utf-8-sig'))['products']
