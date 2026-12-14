@@ -74,6 +74,29 @@ class AmazonNavigationTests(unittest.TestCase):
             runner.require_amazon_login(page)
         page.goto.assert_not_called()
 
+    def test_unknown_login_probe_restores_original_german_search(self):
+        target='https://www.amazon.de/s?k=ultraschall%20messer'
+        page=Mock(url=target)
+        page.goto.side_effect=lambda url,**kwargs:setattr(page,'url',url)
+        with patch.object(runner,'require_amazon_access'), \
+             patch.object(runner,'check_amazon_login_state',return_value={'status':'unknown'}), \
+             patch.object(runner,'navigate_amazon',side_effect=lambda p,url:setattr(p,'url',url)) as restore:
+            result=runner.require_amazon_login(page,'DE')
+        self.assertEqual(result['status'],'unknown')
+        restore.assert_called_once_with(page,target)
+        self.assertEqual(page.url,target)
+
+    def test_login_probe_with_credential_form_keeps_login_page(self):
+        page=Mock(url='https://www.amazon.de/s?k=example')
+        page.goto.side_effect=lambda url,**kwargs:setattr(page,'url',url)
+        states=[{'status':'unknown'},{'status':'logged-out','reason':'credential-input'}]
+        with patch.object(runner,'require_amazon_access'), \
+             patch.object(runner,'check_amazon_login_state',side_effect=states), \
+             patch.object(runner,'navigate_amazon') as restore:
+            with self.assertRaises(runner.ManualActionRequired):
+                runner.require_amazon_login(page,'DE')
+        restore.assert_not_called()
+
     def test_retry_keeps_successful_checkpoint_when_next_keyword_needs_user(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)/'keywords.json'

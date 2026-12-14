@@ -324,8 +324,16 @@ class KeywordCheckpointTests(unittest.TestCase):
         self.assertEqual(set(read_gaps(final, status_path(final))), {'bad'})
 
     def test_recorded_gap_advances_to_next_stage_without_user_intervention(self):
+        # 完整调度已有源图片前置阶段，测试也须先验收该真实前置输入。
+        book=load_workbook(self.source)
+        data=book['测试-数据源']
+        data['C1']='图片'
+        data.add_image(ExcelImage(str(self.image)),'C2')
+        book.save(self.source)
+        book.close()
         _, output = self.collect({'bad': False, 'good': True, 'another': True})
         flow = new_run(self.source, self.root/'batch')
+        flow.accept('source_images', {'workbook':str(self.source)})
         flow.accept('keyword_research', {'workbook': str(output), 'keyword_status': str(status_path(output))})
         self.assertEqual(flow.next_stage(), 'category_layout')
         self.assertEqual(flow.drive(), 2)

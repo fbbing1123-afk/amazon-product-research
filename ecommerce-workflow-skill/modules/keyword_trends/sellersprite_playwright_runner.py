@@ -1487,8 +1487,9 @@ def check_amazon_login_state(amazon_page) -> dict[str, Any]:
               const hasPasswordInput = [...document.querySelectorAll('input[type="password"], #ap_password')].some(isVisible);
               const hasEmailInput = [...document.querySelectorAll('input[type="email"], #ap_email')].some(isVisible);
               const hasSigninUrl = /signin|sign-in|login|ap\\/signin/i.test(url);
-              const hasSigninText = /Hello,\\s*sign in|Sign in securely|Sign in for the best experience|登录|登陆|请登录|您好[，,]?\\s*请登录/i.test(`${accountText} ${text}`);
-              const looksLoggedIn = /Hello,\\s*(?!sign in)[^\\n]+|您好[，,]?\\s*(?!请登录)[^\\n]+/i.test(accountText)
+              const hasSigninText = /Hello,\\s*sign in|Hallo,\\s*(?:anmelden|melden Sie sich an)|Sign in securely|Sign in for the best experience|登录|登陆|请登录|您好[，,]?\\s*请登录/i.test(`${accountText} ${text}`);
+              // 德国站使用Hallo；只认带姓名的问候，不能把未登录提示当成账号。
+              const looksLoggedIn = /Hello,\\s*(?!sign in)[^\\n]+|Hallo,(?!\\s*(?:anmelden|melden Sie sich an)\\b)\\s*\\S[^\\n]*|您好[，,]?\\s*(?!请登录)[^\\n]+/i.test(accountText)
                 || /Your Account|您的账户|账户服务/i.test(`${accountText} ${text}`);
               if (looksLoggedIn) {
                 return { status: 'logged-in', accountText, url };
@@ -1569,6 +1570,10 @@ def require_amazon_login(amazon_page, site: str = "US") -> dict[str, Any]:
             reason="login",
             stage="amazon-login",
         )
+    # 探测仍不能确认登录时也须回到原任务页，不能留在首页后误报目标不符。
+    if (original_url and url_belongs_to_amazon(original_url, (marketplace.amazon_domain,))
+            and original_url != amazon_page.url):
+        navigate_amazon(amazon_page, original_url)
     return state
 
 
