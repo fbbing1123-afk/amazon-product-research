@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from openpyxl import Workbook
 
-from .download_sellersprite_reviews import DownloadDiagnostics, NamedDownload, asin_from_input, continue_after_user_check, export_status, read_export, main
+from .download_sellersprite_reviews import AMAZON_REVIEW_DOMAINS, DownloadDiagnostics, NamedDownload, asin_from_input, continue_after_user_check, export_status, read_export, main
 
 
 class SellerSpriteExportTests(unittest.TestCase):
@@ -75,6 +75,24 @@ class SellerSpriteExportTests(unittest.TestCase):
         self.make_export([], headers=["标题", "内容"])
         with self.assertRaisesRegex(ValueError, "表头"):
             read_export(self.path, self.asin)
+
+    def test_all_registered_review_sites_keep_raw_links_and_reject_impostors(self):
+        # 地区不参与选样；逐域验证原评论可导入，来源字段和文件保持。
+        for domain in AMAZON_REVIEW_DOMAINS:
+            with self.subTest(domain=domain):
+                url=f'https://www.{domain}/gp/customer-reviews/R123456?ASIN={self.asin}'
+                self.make_export([self.row(url=url,asin=self.asin)])
+                before=self.path.read_bytes();result=read_export(self.path,self.asin)
+                self.assertEqual(url,result['reviews'][0]['raw']['评论链接'])
+                self.assertEqual(self.asin,result['reviews'][0]['source_row_asin'])
+                self.assertEqual(before,self.path.read_bytes())
+                self.make_export([self.row(url=url.replace(domain,domain+'.example.com'))])
+                with self.assertRaises(ValueError):read_export(self.path,self.asin)
+        for url in ('https://user@www.amazon.co.jp/gp/customer-reviews/R123456',
+                    'https://www.amazon.co.jp:8443/gp/customer-reviews/R123456'):
+            with self.subTest(invalid=url):
+                self.make_export([self.row(url=url)])
+                with self.assertRaises(ValueError):read_export(self.path,self.asin)
 
     def test_uk_export_preserves_additional_actual_amazon_sites(self):
         # 英国站实际导出包含这些站点，原URL和原文件应完整保留。

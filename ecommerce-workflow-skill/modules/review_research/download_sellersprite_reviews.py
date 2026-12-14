@@ -21,6 +21,15 @@ from openpyxl import load_workbook
 PANEL = "#seller-sprite-extension-quick-view-listing"
 REQUIRED_HEADERS = {"ASIN", "标题", "内容", "VP评论", "Vine Voice评论", "星级", "评论链接", "评论时间"}
 
+# 评论导出可混合各国来源；此名单独立于完整业务采集支持哪些站点。
+AMAZON_REVIEW_DOMAINS = frozenset({
+    'amazon.com','amazon.ca','amazon.com.mx','amazon.com.br',
+    'amazon.co.uk','amazon.de','amazon.fr','amazon.it','amazon.es',
+    'amazon.nl','amazon.se','amazon.pl','amazon.com.be','amazon.ie',
+    'amazon.co.jp','amazon.in','amazon.com.au','amazon.sg',
+    'amazon.ae','amazon.sa','amazon.com.tr','amazon.eg','amazon.co.za','amazon.cn',
+})
+
 
 sys.path.insert(0, str((Path(__file__).resolve().parent / "..").resolve()))
 from shared.browser_runtime import get_cdp_url
@@ -124,10 +133,9 @@ def read_export(path: Path, asin: str, *, validated_source: dict | None = None) 
             parsed = urlparse(url)
             match = re.search(r"/(?:customer-reviews|srp/-)/([A-Z0-9]+)(?:/|$)", parsed.path)
             # 插件导出会包含其它国家评论，只接受明确的Amazon站点并保留原链接。
-            review_domains = {"amazon.com", "amazon.de", "amazon.co.uk", "amazon.ca", "amazon.fr", "amazon.in",
-                              "amazon.es", "amazon.it", "amazon.com.mx", "amazon.sg"}
             hostname = (parsed.hostname or "").removeprefix("www.")
-            if parsed.scheme != "https" or hostname not in review_domains or not match:
+            if (parsed.scheme != "https" or hostname not in AMAZON_REVIEW_DOMAINS or not match
+                    or parsed.username or parsed.password or parsed.port not in (None,443)):
                 raise ValueError(f"第 {row_number} 行缺少有效的Amazon评论链接")
             row_asin = text(raw.get("ASIN")).upper()
             if row_asin and not re.fullmatch(r"[A-Z0-9]{10}", row_asin):
