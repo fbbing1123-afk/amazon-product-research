@@ -198,7 +198,8 @@ def prepare_evidence(workbook, *, as_of, report_manifest=None):
             sources['report.' + key] = {'status': 'unavailable', 'reason': '未取得本批有效图表及实际样本数'}
     packet = {'schema_version': 1, 'workbook_sha256': file_sha(workbook), 'sheet': sheet.title,
               'as_of': as_of, 'layout': layout, 'sources': sources,
-              'instructions': '由AI逐项阅读本批证据后写七项结论；源表和网页报告样本分开。不得用源表统计冒充报告图数据，不作销量因果或利润保证。缺证据明确写无法判断，不能留空。'}
+              'instructions': '由AI逐项阅读本批证据后写七项结论；源表和网页报告样本分开。不得用源表统计冒充报告图数据，不作销量因果或利润保证。缺证据明确写无法判断，不能留空。'
+                              '站点识别、模板默认美国站表头与正常币种适配属于内部处理，正文直接使用正确币种，不写模板旧标签或是否换汇等处理说明；只在未解决的真实币种冲突影响判断时说明影响。'}
     packet['packet_digest'] = digest(packet)
     return packet
 
