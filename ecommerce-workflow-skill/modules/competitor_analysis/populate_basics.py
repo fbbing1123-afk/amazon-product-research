@@ -395,6 +395,7 @@ def populate(
     output_path: Path,
     images_path: Path | None = None,
     image_display: str = 'original',
+    site: str | None = None,
 ) -> None:
     content = json.loads(content_path.read_text(encoding="utf-8-sig"))
     workbook = load_workbook(workbook_path, rich_text=True)
@@ -405,9 +406,10 @@ def populate(
             raise ValueError("工作簿缺少竞品分析页或数据源页。")
 
         asins = competitor_asins(competitor)
-        from shared.asin_collection_links import infer_workbook_site
+        from shared.report_site import resolve_report_site
         from shared.product_identity import title_for_site
-        competitor['A1'].value=title_for_site(competitor['A1'].value,infer_workbook_site(workbook)[0])
+        selected_site=resolve_report_site(workbook,site if site is not None else content.get('site'))
+        competitor['A1'].value=title_for_site(competitor['A1'].value,selected_site)
         products = content.get("products") or {}
         if images_path is not None:
             assets = json.loads(images_path.read_text(encoding='utf-8-sig'))['products']
@@ -456,7 +458,8 @@ def populate(
             product = products[asin]
             fill_basic_fact_rows(competitor, column, record, product.get("basic_facts"))
             fill_brand_row(competitor,column,record,product.get('brand') or product.get('basic_facts',{}).get('brand'))
-            link = normalize_text(record.get("商品详情页链接")) or f"https://www.amazon.com/dp/{asin}"
+            from shared.asin_collection_links import SITES
+            link = normalize_text(record.get("商品详情页链接")) or f"https://www.{SITES[selected_site]['domain']}/dp/{asin}"
             link_cell = competitor.cell(link_row, column, link)
             link_cell.hyperlink = link
             link_cell.font = Font(
@@ -544,8 +547,9 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument('--images', type=Path, help='已核验的网页主图清单，优先于数据源图片')
     parser.add_argument('--image-display', choices=['fit','original'], default='original')
+    parser.add_argument('--site',help='用户指定的国家/站点，优先于内容JSON和源链接')
     args = parser.parse_args()
-    populate(args.workbook, args.content, args.cards_dir, args.output, args.images, args.image_display)
+    populate(args.workbook, args.content, args.cards_dir, args.output, args.images, args.image_display,args.site)
     print(args.output.resolve())
     return 0
 

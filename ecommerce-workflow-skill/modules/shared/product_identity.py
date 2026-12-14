@@ -33,19 +33,38 @@ def title_for_site(value, site):
     """仅更新竞品标题的站点标记，保留ASIN、富文本分段和字体。"""
     from copy import deepcopy
     from openpyxl.cell.rich_text import CellRichText, TextBlock
-    site=get_marketplace(site).code
-    pattern=r'(?<=竞品分析)-(?:US|UK|DE|FR|CA)(?=[：:])'
+    from shared.asin_collection_links import SITES, normalize_site
+    try:
+        site=get_marketplace(site).code
+    except ValueError:
+        site=normalize_site(site)
+    pattern=r'竞品分析\s*[-–—]\s*('+'|'.join(SITES)+r')(?=\s*[：:])'
+    original_text=str(value)
+    match=re.search(pattern,original_text,re.I)
+    if match:
+        start,end=match.span(1)
+        replacement=site
+    else:
+        heading=re.search(r'竞品分析(?=\s*[：:])',original_text)
+        if not heading:
+            return deepcopy(value)
+        start=end=heading.end()
+        replacement='-'+site
     if isinstance(value, CellRichText):
         result=deepcopy(value)
-        updated=re.sub(pattern,'-'+site,str(value),count=1)
         offset=0
+        inserted=False
         for index,item in enumerate(result):
             original=item.text if isinstance(item, TextBlock) else str(item)
-            replacement=updated[offset:offset+len(original)]
-            if isinstance(item, TextBlock):
-                item.text=replacement
-            else:
-                result[index]=replacement
+            right=offset+len(original)
+            # 仅替换命中的文字片段，长度变化不能截断后面的ASIN。
+            if right>start and offset<end or (start==end and offset<=start<right):
+                prefix=original[:max(0,start-offset)]
+                suffix=original[max(0,end-offset):]
+                middle=replacement if not inserted else ''
+                inserted=True
+                if isinstance(item,TextBlock):item.text=prefix+middle+suffix
+                else:result[index]=prefix+middle+suffix
             offset+=len(original)
         return result
-    return re.sub(pattern,'-'+site,str(value),count=1)
+    return original_text[:start]+replacement+original_text[end:]

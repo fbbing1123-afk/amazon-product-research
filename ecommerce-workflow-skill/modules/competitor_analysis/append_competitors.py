@@ -30,7 +30,9 @@ from competitor_analysis.refresh_product_images import refresh_product_images
 from competitor_analysis.review_mentions import report_points
 from competitor_analysis.update_competitor_summary import apply_actions, summary_cell
 from product_research.scripts.fill_market_narrative import write_rich_text
-from review_research.download_sellersprite_reviews import asin_from_input, read_export
+from review_research.download_sellersprite_reviews import read_export
+from shared.product_identity import product_asin as asin_from_input, product_url, title_for_site
+from shared.report_site import resolve_report_site
 from shared.cell_image_embedding import embed_final_images
 
 MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
@@ -51,7 +53,8 @@ def _cell_value(cell, value, rich=False):
         node.appendChild(cell.ownerDocument.createTextNode(str(value)))
     else:
         cell.setAttribute('t', 'inlineStr')
-        value = comparison_rich_text(_text(value)) if rich else _text(value)
+        if not isinstance(value,CellRichText):
+            value = comparison_rich_text(_text(value)) if rich else _text(value)
         if isinstance(value, CellRichText):
             node = cell.ownerDocument.importNode(minidom.parseString(ET.tostring(value.to_tree())).documentElement, True)
         else:
@@ -180,7 +183,7 @@ def _append_review_rows(archive, book, analyses, patches):
     return records, counts
 
 
-def append_competitors(workbook, output, payload, analyses, *, embed=True):
+def append_competitors(workbook, output, payload, analyses, *, embed=True,site=None):
     """增补完整竞品；所有验证成功后才发布输出，不重跑旧商品或桌面排版。"""
     workbook, output = Path(workbook), Path(output)
     if output.exists() or output.resolve() == workbook.resolve():
@@ -205,6 +208,7 @@ def append_competitors(workbook, output, payload, analyses, *, embed=True):
         _, by_asin[asin] = verify_analysis(by_asin[asin])
     book = load_workbook(workbook, rich_text=True)
     try:
+        selected_site=resolve_report_site(book,site if site is not None else payload.get('site'))
         candidates = [s for s in book if s.title.strip().endswith('竞品分析')]
         if len(candidates) != 1 or '评价数据源' not in book.sheetnames:
             raise ValueError('增补入口需要已有竞品分析及唯一评价数据源的报告')
@@ -231,21 +235,29 @@ def append_competitors(workbook, output, payload, analyses, *, embed=True):
         new_summary = apply_actions(str(summary.value), payload.get('summary_actions', {}))
         values = {}
         for index, (asin, product) in enumerate(products.items(), first):
-            values[f'{get_column_letter(index)}{link_row}'] = f'https://www.amazon.com/dp/{asin}'
+            values[f'{get_column_letter(index)}{link_row}'] = product_url(asin,selected_site)
             for label, value in product['values'].items():
                 if label in ('优点', '缺点', '产品图', '详情页链接', '总结及改进方式'):
                     raise ValueError('图片、评价及总评由来源校验结果生成，不能在values里覆盖')
-                row = find_label_row(sheet, label)
+                # 不同币种的价格行按现有模板标签定位，不把英镑表当成美元表。
+                if label in ('价格($)','价格(£)','价格(€)','价格(CA$)','价格'):
+                    price_cells=[c for row in sheet.iter_rows(min_col=1,max_col=2) for c in row
+                                 if str(c.value or '').strip() in ('价格($)','价格(£)','价格(€)','价格(CA$)','价格')]
+                    if len(price_cells)!=1:raise ValueError('价格标签不唯一')
+                    row=price_cells[0].row
+                else:row = find_label_row(sheet, label)
                 if label == '上架时间' and value is not None:
                     value = to_excel(datetime.combine(value, time()) if isinstance(value, date) else datetime.fromisoformat(value), book.epoch)
                 values[f'{get_column_letter(index)}{row}'] = value
             for label, kind in (('优点', 'advantages'), ('缺点', 'disadvantages')):
                 values[f'{get_column_letter(index)}{find_label_row(sheet,label)}'] = '\n'.join(report_points(by_asin[asin],kind))
-            required = ('月销量', '价格($)', '上架时间', '产品卖点')
+            required = ('月销量', '上架时间', '产品卖点')
             if any(str(sheet.cell(r,c).value or '').strip()=='品牌' for r in range(1,sheet.max_row+1) for c in (1,2)):
                 required=(*required,'品牌')
             if any(label not in product['values'] for label in required):
                 raise ValueError(f'{asin}缺少基础字段')
+            if not set(product['values']).intersection(('价格($)','价格(£)','价格(€)','价格(CA$)','价格')):
+                raise ValueError(f'{asin}缺少价格字段')
             if not any(label in product['values'] for label in ('评分/评论数', '评分/评分数')):
                 raise ValueError(f'{asin}缺少评分及评论数')
             dimensions = [str(sheet.cell(r,2).value) for r in range(find_label_row(sheet,'对比维度'),find_label_row(sheet,'优点')) if sheet.cell(r,2).value]
@@ -287,7 +299,10 @@ def append_competitors(workbook, output, payload, analyses, *, embed=True):
                     merge.setAttribute('ref',ref.rsplit(':',1)[0]+f':{get_column_letter(last)}{area.max_row}')
             merges.setAttribute('count',str(len(children(merges,'mergeCell'))))
             _set_widths(document,first,last,template_column)
-            _cell_value(cells['A1'],str(sheet['A1'].value)+'/'+'/'.join(products))
+            updated_title=title_for_site(sheet['A1'].value,selected_site)
+            if isinstance(updated_title,CellRichText):updated_title.append('/'+'/'.join(products))
+            else:updated_title=str(updated_title)+'/'+'/'.join(products)
+            _cell_value(cells['A1'],updated_title)
             styles=minidom.parseString(archive.read('xl/styles.xml'))
             formats=children(children(styles.documentElement,'cellXfs')[0],'xf')
             fonts=children(children(styles.documentElement,'fonts')[0],'font')
@@ -308,7 +323,7 @@ def append_competitors(workbook, output, payload, analyses, *, embed=True):
                 while rid in used: rid+='x'
                 used.add(rid)
                 relations.documentElement.appendChild(element(relations.documentElement,'Relationship',{'Id':rid,
-                    'Type':OFFICE+'/hyperlink','TargetMode':'External','Target':f'https://www.amazon.com/dp/{asin}'}))
+                    'Type':OFFICE+'/hyperlink','TargetMode':'External','Target':product_url(asin,selected_site)}))
                 link=element(links,'hyperlink',{'ref':f'{get_column_letter(col)}{link_row}'})
                 link.setAttributeNS(OFFICE,'r:id',rid)
                 links.appendChild(link)
@@ -331,6 +346,7 @@ def append_competitors(workbook, output, payload, analyses, *, embed=True):
                 result=load_workbook(final,rich_text=True)
                 try:
                     changed=result[sheet.title]
+                    if str(changed['A1'].value)!=str(updated_title):raise ValueError('竞品标题站点或ASIN回读不一致')
                     converted={entry['cell'] for entry in (embedding or {}).get('images',[]) if entry['sheet']==sheet.title}
                     for address,value in values.items():
                         actual=changed[address].value
@@ -390,11 +406,12 @@ def main():
     parser.add_argument('--content',type=Path,required=True)
     parser.add_argument('--analyses',type=Path,nargs='+',required=True)
     parser.add_argument('--manifest',type=Path)
+    parser.add_argument('--site',help='用户指定站点，优先于内容JSON和源链接')
     args=parser.parse_args()
     if args.manifest and (args.manifest.exists() or args.manifest.resolve() in {p.resolve() for p in [args.workbook,args.output,args.content,*args.analyses]}):
         parser.error('清单必须是不存在的独立JSON文件')
     result=append_competitors(args.workbook,args.output,json.loads(args.content.read_text(encoding='utf-8')),
-        [json.loads(p.read_text(encoding='utf-8')) for p in args.analyses])
+        [json.loads(p.read_text(encoding='utf-8')) for p in args.analyses],site=args.site)
     if args.manifest:
         args.manifest.parent.mkdir(parents=True,exist_ok=True)
         args.manifest.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')

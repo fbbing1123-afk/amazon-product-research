@@ -129,6 +129,26 @@ class AppendCompetitorsTests(unittest.TestCase):
             append_competitors(self.input,self.output,self.payload,self.analyses[2:])
         self.assertEqual(b'original-output',self.output.read_bytes())
 
+    def test_uk_append_updates_old_us_title_and_uses_uk_links(self):
+        # 原报告标题仍是US，但已有详情页来自UK，增补时须统一更新。
+        from competitor_analysis.annotate_review_export import worksheet_part
+        with ZipFile(self.input) as archive:
+            part=worksheet_part(archive,'示例-竞品分析')
+            rel=part.rsplit('/',1)[0]+'/_rels/'+part.rsplit('/',1)[1]+'.rels'
+            blobs={info.filename:(info,archive.read(info.filename)) for info in archive.infolist()}
+        with ZipFile(self.input,'w') as archive:
+            for name,(info,content) in blobs.items():
+                if name in (part,rel):content=content.replace(b'www.amazon.com',b'www.amazon.co.uk')
+                archive.writestr(info,content)
+        payload=deepcopy(self.payload)
+        payload['products'][0]['main_image']['page_url']=f'https://www.amazon.co.uk/dp/{self.new}'
+        append_competitors(self.input,self.output,payload,self.analyses[2:])
+        book=load_workbook(self.output,rich_text=True);sheet=book['示例-竞品分析']
+        self.assertIn('竞品分析-UK',str(sheet['A1'].value))
+        self.assertEqual(f'https://www.amazon.co.uk/dp/{self.new}',sheet['E3'].value)
+        self.assertEqual(sheet['E3'].value,sheet['E3'].hyperlink.target)
+        book.close()
+
 
 if __name__=='__main__':
     unittest.main()

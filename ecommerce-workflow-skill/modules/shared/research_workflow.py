@@ -159,10 +159,14 @@ def new_run(source, directory, scope='full', site=None, postal=None):
         raise ValueError('输入快照位置已被占用，请使用新批次目录')
     directory.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, snapshot)
+    from shared.report_site import normalize_competitor_title
+    title_result=normalize_competitor_title(snapshot,directory/'01-site-input.xlsx',context['site'])
+    current=Path(title_result['workbook'])
     state = {'schema': 'research-workflow.v1', 'run_id': uuid.uuid4().hex, 'scope': scope,
              'created_at': now(), 'status': 'pending', 'source': str(source), 'source_sha256': sha(source),
              'snapshot': str(snapshot), 'context': context, 'postal_code': postal or get_marketplace(context['site']).postal_code,
-             'current_workbook': str(snapshot), 'python': sys.executable,
+             'current_workbook': str(current), 'python': sys.executable,
+             'initial_files':{str(current):sha(current)} if title_result['changed'] else {},
              'source_image_preflight': scope in {'full', 'market'},
              'stages': {s: {'status': 'pending', 'attempts': []} for s in required}}
     write_json(directory / 'workflow.json', state)
@@ -241,6 +245,7 @@ class Workflow:
 
     def integrity(self):
         expected = {self.state['source']: self.state['source_sha256'], self.state['snapshot']: self.state['source_sha256']}
+        expected.update(self.state.get('initial_files',{}))
         for stage in self.state['stages'].values():
             if stage['status'] == 'succeeded':
                 expected.update(stage['files'])
@@ -341,7 +346,7 @@ class Workflow:
             validate_source_images(path)
         analyses = load_analyses(self.state.get('analyses', []))
         if scope == 'full':
-            gates.validate_final_package(path, template_path=Path(self.state['snapshot']), review_analyses=analyses)
+            gates.validate_final_package(path, template_path=Path(self.state['snapshot']), review_analyses=analyses,site=self.state['context']['site'])
         else:
             if scope in {'keywords', 'market'}:
                 gates.validate_keyword_research(path)
@@ -498,6 +503,9 @@ class Workflow:
                 if stage == 'final':
                     from shared.cell_image_embedding import embed_final_images
                     current = Path(self.state['current_workbook'])
+                    from shared.report_site import normalize_competitor_title
+                    title_result=normalize_competitor_title(current,attempt/'report-site.xlsx',self.state['context']['site'])
+                    current=Path(title_result['workbook'])
                     self.validate_final(current)
                     output = attempt / 'report-embedded.xlsx'
                     embedding = embed_final_images(current, output)

@@ -345,7 +345,7 @@ def rich_text_signature(value) -> tuple:
     return ("rich", tuple(runs))
 
 
-def validate_competitor_title_format(path: Path, template_path: Path) -> GateReport:
+def validate_competitor_title_format(path: Path, template_path: Path, *, site: str | None = None) -> GateReport:
     """确保竞品标题首行没有因列扩展或合并操作丢失模板格式。"""
     failures: list[str] = []
     target_wb = load_workbook(path, data_only=False, rich_text=True)
@@ -359,9 +359,9 @@ def validate_competitor_title_format(path: Path, template_path: Path) -> GateRep
 
         target_title = target["A1"]
         template_title = template["A1"]
-        from shared.asin_collection_links import infer_workbook_site
+        from shared.report_site import resolve_report_site
         from shared.product_identity import title_for_site
-        expected_title=title_for_site(template_title.value,infer_workbook_site(template_wb)[0])
+        expected_title=title_for_site(template_title.value,resolve_report_site(template_wb,site))
         if text(target_title.value) != text(expected_title):
             failures.append("竞品分析标题文本与原模板不一致")
         if rich_text_signature(target_title.value) != rich_text_signature(expected_title):
@@ -928,6 +928,7 @@ def validate_final_package(
     require_evaluation_blank: bool = False,
     template_path: Path | None = None,
     review_analyses: list[dict] | None = None,
+    site: str | None = None,
 ) -> list[GateReport]:
     reports = [validate_zip_package(path)]
     reports.append(validate_keyword_research(path))
@@ -941,7 +942,7 @@ def validate_final_package(
         reports.append(validate_competitor_review_analysis(
             path, analyses=review_analyses, require_sources=True))
     if template_path is not None:
-        reports.append(validate_competitor_title_format(path, template_path))
+        reports.append(validate_competitor_title_format(path, template_path,site=site))
     return reports
 
 
@@ -994,6 +995,7 @@ def main() -> int:
     )
     parser.add_argument('--skip-evaluation', action='store_true', help='仅用户明确跳过评价时使用，要求评价区域为空')
     parser.add_argument('--analyses', type=Path, nargs='+', help='本批全部竞品的已校验评价JSON；完整验收必需')
+    parser.add_argument('--site',help='本批用户指定站点，用于最终标题验收')
     args = parser.parse_args()
     if args.skip_evaluation and args.allow_evaluation:
         parser.error('--skip-evaluation 与 --allow-evaluation 不能同时使用')
@@ -1014,6 +1016,7 @@ def main() -> int:
             require_evaluation_blank=args.skip_evaluation,
             template_path=args.template,
             review_analyses=analyses,
+            site=args.site,
         )
     else:
         reports = [run_step_gate(args.step, args.workbook)]
