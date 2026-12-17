@@ -513,7 +513,15 @@ def validate_category_research(
         )
         image_evidence = sheet_image_evidence(path, workbook, sheet)
         expected_links = set()
+        previous_share = None
         for row in rows:
+            # 老版报告可能仅含销量。新版出现占比时，按最终显示值核查顺序。
+            share_match = re.search(r"数量占比\s*[：:]\s*(\d+(?:\.\d+)?)%", text(sheet.cell(row, 9).value))
+            if share_match:
+                share = float(share_match[1])
+                if previous_share is not None and share > previous_share:
+                    failures.append(f"第 {row} 行数量占比高于上一类目，请按数量占比降序重建类目布局")
+                previous_share = share
             levels = [
                 column
                 for column in (*range(1, 6), *range(10, sheet.max_column + 1))

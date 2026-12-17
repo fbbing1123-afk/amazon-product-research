@@ -29,14 +29,6 @@ def elements(node, name):
     return list(node.getElementsByTagNameNS(NS, name))
 
 
-def node_from_link(url):
-    node = extract_node_id(url)
-    if node:
-        return node
-    match = re.search(r"/gp/bestsellers/(?:[^/?#]+/)?(\d+)(?:[/?#]|$)", url or "")
-    return match[1] if match else None
-
-
 def share_fill_id(styles, share, current_id):
     """沿用原蓝/粉配色；源数据变化时同步重算底色。"""
     color = CATEGORY_PRIMARY_COLOR if share > CATEGORY_PRIMARY_SHARE_THRESHOLD else CATEGORY_TRANSFER_COLOR
@@ -71,7 +63,7 @@ def collect_updates(workbook, source_workbook, sales_by_node=None):
     summaries = collect_category_summaries(source)
     if not summaries:
         raise ValueError("数据源没有可计算占比的有效类目产品。")
-    nodes = {node_from_link(s.final_link): s for s in summaries if node_from_link(s.final_link)}
+    nodes = {node: s for s in summaries if (node := extract_node_id(s.final_link))}
     paths = {}
     for summary in summaries:
         paths.setdefault(category_path_key(summary.path_text), []).append(summary)
@@ -86,7 +78,7 @@ def collect_updates(workbook, source_workbook, sales_by_node=None):
         cells = [sheet.cell(row, col) for col in (*range(1, 6), *range(10, sheet.max_column + 1))
                  if sheet.cell(row, col).value not in (None, "")]
         leaf = cells[-1]
-        node = node_from_link(leaf.hyperlink.target if leaf.hyperlink else None)
+        node = extract_node_id(leaf.hyperlink.target if leaf.hyperlink else None)
         path = category_path_key(":".join(str(c.value).splitlines()[0] for c in cells))
         candidates = [nodes[node]] if node in nodes else ([] if node else paths.get(path, []))
         if len(candidates) != 1:

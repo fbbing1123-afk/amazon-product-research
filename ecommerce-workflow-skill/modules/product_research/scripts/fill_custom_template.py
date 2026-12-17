@@ -42,6 +42,7 @@ CATEGORY_PRIMARY_COLOR = "D9EAF7"
 CATEGORY_TRANSFER_COLOR = "FCE4D6"
 CATEGORY_SHARE_NOTE = "注：数量占比按有效类目样本计算"
 CATEGORY_DISPLAY_LIMIT = 10
+BSR_NODE_PATH = re.compile(r"/gp/bestsellers/(?:[^/]+/)?(\d+)(?:/|$)")
 CATEGORY_TRANSLATION_CACHE_PATH = Path(__file__).resolve().parents[3] / "resources" / "category_translations.json"
 AMAZON_BESTSELLER_ROOT_SLUGS = {
     "Home & Kitchen": "home-garden",
@@ -176,6 +177,8 @@ def extract_node_id(url: str | None) -> str | None:
     if node and node[0]:
         return node[0]
     match = re.search(r"(?:[?&]node=|/node/)(\d+)", url)
+    if not match:
+        match = BSR_NODE_PATH.match(parsed.path)
     return match.group(1) if match else None
 
 
@@ -188,6 +191,8 @@ def build_leaf_category_url(
     if not node_id:
         return path_url or big_category_url
     if not big_category_url:
+        if BSR_NODE_PATH.match(urlparse(path_url or "").path):
+            return path_url
         root_slug = AMAZON_BESTSELLER_ROOT_SLUGS.get(normalize_text(big_category))
         if root_slug:
             return f"https://www.amazon.com/gp/bestsellers/{root_slug}/{node_id}"

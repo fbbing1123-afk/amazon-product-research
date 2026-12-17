@@ -21,6 +21,7 @@ from modules.product_research.scripts.refresh_category_shares import (
 from modules.product_research.scripts.capture_sellersprite_categories import screenshot_clip, stable_screenshot
 from modules.product_research.scripts.refresh_sellersprite_category_images import refresh_images
 from modules.product_research.scripts.capture_category_overviews import iter_category_rows
+from shared.quality_gates import QualityGateError, validate_category_research
 import json
 
 
@@ -86,6 +87,30 @@ class CategoryShareTests(unittest.TestCase):
         self.assertAlmostEqual(12 / 78, updates[0]['share'])
         self.assertLess(sum(update['share'] for update in updates), 1)
         self.assertIn('15.4%', research['I3'].value)
+        report.close()
+        source.close()
+
+    def test_mixed_node_links_keep_category_order_after_sales_backfill(self):
+        report, source = self.ranked_fixture(3)
+        product = source.active.cell(7, 1)
+        product.hyperlink = 'https://www.amazon.com/gp/bestsellers/electronics/3?ref_=zg_bs'
+        fill_category_section(report, source)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            before, after = root / 'layout.xlsx', root / 'backfill.xlsx'
+            report.save(before)
+            source_path = root / 'source.xlsx'
+            source.save(source_path)
+            result = refresh_category_shares(before, source_path, after, sales_by_node={'1': 900, '3': 12})
+            self.assertEqual([('3', 3), ('2', 2), ('1', 1)],
+                             [(row['node'], row['count']) for row in result['rows']])
+            self.assertEqual('12\n数量占比：50.0%', result['rows'][0]['value'])
+            validate_category_research(after, screenshot_limit=0)
+            wrong_order = root / 'wrong-order.xlsx'
+            report.active['I3'] = '12\n数量占比：16.7%'
+            report.save(wrong_order)
+            with self.assertRaisesRegex(QualityGateError, '数量占比降序'):
+                validate_category_research(wrong_order, screenshot_limit=0)
         report.close()
         source.close()
 
