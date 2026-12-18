@@ -85,6 +85,35 @@ def set_cell(cell, value):
         xml._add(inline, xml.MAIN, 't', text=value)
 
 
+def mark_main_row_red(styles, row):
+    # 克隆现有字体和单元格样式，仅修改颜色，保留原有对齐、字号和链接下划线。
+    fonts = xml._all(styles, xml.MAIN, 'fonts')[0]
+    cell_formats = xml._all(styles, xml.MAIN, 'cellXfs')[0]
+    font_nodes = xml._children(fonts, xml.MAIN, 'font')
+    format_nodes = xml._children(cell_formats, xml.MAIN, 'xf')
+    red_fonts = {}
+    red_formats = {}
+    for cell in xml._children(row, xml.MAIN, 'c'):
+        style_index = int(cell.getAttribute('s') or '0')
+        if style_index not in red_formats:
+            style = format_nodes[style_index].cloneNode(deep=True)
+            font_index = int(style.getAttribute('fontId') or '0')
+            if font_index not in red_fonts:
+                font = font_nodes[font_index].cloneNode(deep=True)
+                for color in xml._children(font, xml.MAIN, 'color'):
+                    font.removeChild(color)
+                xml._add(font, xml.MAIN, 'color', {'rgb': 'FFFF0000'})
+                red_fonts[font_index] = len(font_nodes) + len(red_fonts)
+                fonts.appendChild(font)
+            style.setAttribute('fontId', str(red_fonts[font_index]))
+            style.setAttribute('applyFont', '1')
+            red_formats[style_index] = len(format_nodes) + len(red_formats)
+            cell_formats.appendChild(style)
+        cell.setAttribute('s', str(red_formats[style_index]))
+    fonts.setAttribute('count', str(len(font_nodes) + len(red_fonts)))
+    cell_formats.setAttribute('count', str(len(format_nodes) + len(red_formats)))
+
+
 def append_product(ai_file, export_file, asin, output):
     asin = asin.strip().upper()
     if not re.fullmatch(r'[A-Z0-9]{10}', asin):
@@ -122,6 +151,9 @@ def append_product(ai_file, export_file, asin, output):
         for column, cell in enumerate(xml._children(new_row, xml.MAIN, 'c')):
             cell.setAttribute('r', get_column_letter(column + 1) + str(row_number))
             set_cell(cell, values.get(headers[column]))
+        styles_part = 'xl/styles.xml'
+        styles_doc = minidom.parseString(original.read(styles_part))
+        mark_main_row_red(styles_doc, new_row)
         sheet_data.appendChild(new_row)
         dimension = xml._all(sheet_doc, xml.MAIN, 'dimension')[0]
         dimension.setAttribute('ref', f'A1:{get_column_letter(len(headers))}{row_number}')
@@ -160,7 +192,8 @@ def append_product(ai_file, export_file, asin, output):
         draw.documentElement.appendChild(anchor)
 
         updates = {sheet_part: sheet_doc.toxml(encoding='UTF-8'), sheet_rel_part: sheet_rels.toxml(encoding='UTF-8'),
-                   drawing_part: draw.toxml(encoding='UTF-8'), draw_rel_part: draw_rels.toxml(encoding='UTF-8')}
+                   drawing_part: draw.toxml(encoding='UTF-8'), draw_rel_part: draw_rels.toxml(encoding='UTF-8'),
+                   styles_part: styles_doc.toxml(encoding='UTF-8')}
         output.parent.mkdir(parents=True, exist_ok=True)
         with ZipFile(output, 'x') as result:
             for info in original.infolist():
