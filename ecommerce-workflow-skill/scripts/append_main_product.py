@@ -50,7 +50,7 @@ def product_fields(product):
         'ASIN': product['ASIN'], '品牌': product.get('品牌'), '品牌链接': product.get('品牌链接'),
         '父ASIN': product.get('父ASIN'), '核心产品名': product.get('商品标题'),
         '月销量': product.get('月销量'), '价格': price, '评分数': product.get('评分数'),
-        '评分': product.get('评分'), '标签': '主商品',
+        '评分': product.get('评分'),
         '关键特征概括': ' | '.join(str(product[key]) for key in ('亮点', '详细参数') if product.get(key)),
         '上架时间': product.get('上架时间'),
     }
