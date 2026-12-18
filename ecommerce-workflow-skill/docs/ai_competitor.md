@@ -30,3 +30,13 @@ $runtime = Get-Content -LiteralPath '.workflow-state/runtime.json' -Raw | Conver
 默认保存到 `outputs/ai-competitor/AI-Competitor-站点-ASIN-日期.xlsx`，重复文件名自动增加序号。Excel 必须完整可读，有 `Competitor Analysis` 工作表、ASIN 列和有效商品数据。保留卖家精灵原始文件和图片，按实际行数报告结果。导出通过校验后关闭本次任务页，失败或未完成时保留现场。
 
 本入口复用词库工作流项目 `amazon-keyword-library-workflow` 的 AI 找竞品实现（`eb33d9e`），浏览器连接、文件验证、任务页管理适配本项目。原始竞品导出属于待筛选数据，不作为现有完整商品数据源直接启动调研。
+
+## 补入主商品
+
+AI 竞品原始表可能不包含查询所用主 ASIN。先核对 `ASIN` 列，缺少时使用现有 `build_collection_url([asin], site)` 生成单商品集合链接并获取卖家精灵商品导出。在专用浏览器插件不可用时，可在卖家精灵网页「查竞品」按该 ASIN 查询，核对结果并导出。网页导出提交后在「我的导出」找到对应新任务，确认完成和文件实际包含目标 ASIN 后下载。
+
+```powershell
+& $runtime.python scripts/append_main_product.py --ai-export 原始竞品.xlsx --product-export 主商品导出.xlsx --asin B0HC74BBHL --output 补入主商品.xlsx
+```
+
+按精确 ASIN 匹配唯一商品行，映射品牌、父 ASIN、名称、月销量、价格、评分及上架时间，特征使用导出的亮点和详细参数，标签标记「主商品」。调用原有商品主图下载能力，在原始竞品表末尾追加一行并附主图。生成独立 Excel，保留既有竞品内容、图片及样式。当前网页查竞品的查询和导出由 AI 操作，追加由脚本执行。
