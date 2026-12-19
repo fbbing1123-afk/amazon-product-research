@@ -19,6 +19,16 @@ from shared.source_images import scan_source_images
 from keyword_backfill.seller_sprite_keyword_tool import inspect_template, unique_asins
 
 
+# 按优先级提供给看图选款的 Codex，月销量只决定查看顺序。
+REVIEW_PRIORITY = ("产品外观", "产品功能", "产品材质", "产品用途", "产品价格")
+REVIEW_GUIDANCE = (
+    "先看主体轮廓、结构及安装方式，核实核心功能和实际兼容性，再比较主体材质。"
+    "按实际可替代性看用途，不能仅因卖家宣传场景不同排除。"
+    "最后结合同币种、尺寸、规格、件数及配件判断价差，不能只看标价。"
+    "关键证据不足时补查当前变体详情，材质未知不等于不同。相似款不足时不凑数。"
+)
+
+
 def read_candidates(path: Path) -> list[dict]:
     """按列名提取原始证据，保留行号，方便核对筛选结果。"""
     book = load_workbook(path, read_only=True, data_only=True)
@@ -30,6 +40,7 @@ def read_candidates(path: Path) -> list[dict]:
         for field in ("ASIN", "月销量", "价格"):
             if headers.count(field) != 1:
                 raise ValueError(f"需要唯一的 {field} 列")
+        spec_fields = [k for k in ("材质", "产品材质", "尺寸", "产品尺寸", "规格", "件数", "配件") if k in headers]
         result = []
         for number, values in enumerate(rows, 2):
             row = dict(zip(headers, values))
@@ -43,6 +54,8 @@ def read_candidates(path: Path) -> list[dict]:
                 "sales": monthly_sales(row.get("月销量")), "name": row.get("核心产品名"),
                 "features": row.get("关键特征概括"), "tags": row.get("标签"),
             })
+            if spec_fields:
+                result[-1]["specs"] = {k: row[k] for k in spec_fields}
         if not result:
             raise ValueError("竞品表没有有效 ASIN")
         return result
@@ -112,7 +125,7 @@ def review_pages(path, folder, primary, candidates):
 
 
 def select_asins(rows, main, related, count=9):
-    """只在 Codex 对照主图、功能、用途和价格后通过的名单中顺序选取。"""
+    """只在 Codex 按选款优先级审核通过的名单中按销量顺序选取。"""
     if not 1 <= count <= 9:
         raise ValueError("主商品占一个名额，另选 1 至 9 款竞品")
     primary, candidates = rank_candidates(rows, main)
@@ -182,7 +195,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ai-export", type=Path, required=True)
     parser.add_argument("--asin", required=True, help="主商品 ASIN")
-    parser.add_argument("--related", nargs="+", help="Codex 看图并核对功能、用途和价格后通过的竞品 ASIN")
+    parser.add_argument("--related", nargs="+", help=f"Codex 按{' → '.join(REVIEW_PRIORITY)}审核通过的竞品 ASIN")
     parser.add_argument("--count", type=int, default=9, choices=range(1, 10), help="另选竞品数量，主 ASIN 固定排第一")
     parser.add_argument("--review-dir", type=Path, help="本批主图对照页及商品字段输出目录")
     parser.add_argument("--inspect-asin", help="仅补查本批中难以判断的一款商品详情，可为主商品")
@@ -220,6 +233,8 @@ def main():
                 result["workbook"] = str(args.output)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
+    if not args.related:
+        result = {"review_priority": REVIEW_PRIORITY, "review_guidance": REVIEW_GUIDANCE, **result}
     print(json.dumps(result, ensure_ascii=False, default=str))
 
 
