@@ -13,6 +13,11 @@ from PIL import Image
 from select_keyword_asins import review_pages, rank_candidates, read_candidates, select_asins, write_template
 
 
+FULL = {"整体造型": 3, "结构": 1, "布局": 0.5, "安装方式": 0.5,
+        "核心功能": 1.5, "实际兼容性": 0.5, "主体材质": 0.5, "主要受力部件及耐用性": 0.5,
+        "实际使用需求及可替代性": 1, "规格可比价格": 1}
+
+
 class SelectionTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -51,25 +56,45 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(picture.getpixel((150, 150)), (255, 0, 0))
                 self.assertEqual(picture.getpixel((450, 150)), color)
 
+    def test_threshold_and_sales_priority(self):
+        low, exact, higher, last = self.competitors[:4]
+        scores = {higher: {**FULL, "规格可比价格": 0}, last: FULL,
+                  low: {**FULL, "整体造型": 1.99, "规格可比价格": 0},
+                  exact: {**FULL, "实际使用需求及可替代性": 0, "规格可比价格": 0}}
+        result = select_asins(self.rows, self.main, scores, count=2)
+        self.assertEqual(result["keyword_asins"], [self.main, exact, higher])
+        self.assertEqual([d["score"] for d in result["decisions"][:4]], [7.99, 8, 9, 10])
+        self.assertIn("低于", result["decisions"][0]["reason"])
+        result = select_asins(self.rows, self.main, {low: scores[low]})
+        self.assertEqual(result["keyword_asins"], [self.main])
+        self.assertEqual(result["shortfall"], 9)
+
+    def test_incomplete_or_invalid_points(self):
+        for points in [{}, {**FULL, "布局": 0.6}, {**FULL, "安装方式": -0.1},
+                       {**FULL, "结构": True}, {**FULL, "主体材质": float("nan")}]:
+            with self.subTest(points=points), self.assertRaises(ValueError):
+                select_asins(self.rows, self.main, {self.competitors[0]: points})
+
     def test_shortfall_and_tie(self):
         self.rows[0]["sales"] = self.rows[1]["sales"]
-        result = select_asins(self.rows, self.main, [self.main, *self.competitors[-2:], "B099999999"])
+        scores = dict.fromkeys([self.main, *self.competitors[-2:], "B099999999"], FULL)
+        result = select_asins(self.rows, self.main, scores)
         self.assertEqual(result["keyword_asins"], [self.main, *self.competitors[-2:][::-1]])
         self.assertEqual(result["shortfall"], 7)
 
     def test_wrong_batch_or_over_limit(self):
         with self.assertRaisesRegex(ValueError, "表外"):
-            select_asins(self.rows, self.main, ["B099999998"])
+            select_asins(self.rows, self.main, {"B099999998": FULL})
         with self.assertRaisesRegex(ValueError, "主商品"):
-            select_asins(self.rows, "B099999998", self.competitors)
+            select_asins(self.rows, "B099999998", {})
         with self.assertRaises(ValueError):
-            select_asins(self.rows, self.main, self.competitors, count=10)
+            select_asins(self.rows, self.main, {}, count=10)
 
     def test_template_roundtrip(self):
         template = Path(__file__).resolve().parents[1] / "assets" / "产品调研模板.xlsx"
         output = self.root / "反查.xlsx"
         # 最高销量为配件，由 AI 排除。乱序传入，主商品固定第一，依次取其余九款。
-        result = select_asins(self.rows, self.main, self.competitors[:0:-1])
+        result = select_asins(self.rows, self.main, dict.fromkeys(self.competitors[:0:-1], FULL))
         selected = result["keyword_asins"]
         self.assertEqual(selected, [self.main, *self.competitors[1:10]])
         self.assertEqual(result["shortfall"], 0)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from copy import copy
+from decimal import Decimal
 from io import BytesIO
 import json
 from pathlib import Path
@@ -20,8 +21,17 @@ from keyword_backfill.seller_sprite_keyword_tool import inspect_template, unique
 
 
 # 按优先级提供给看图选款的 Codex，月销量只决定查看顺序。
-REVIEW_PRIORITY = ("产品外观", "产品功能", "产品材质", "产品用途", "产品价格")
+MIN_SCORE = 8
+RUBRIC = {
+    "产品外观": {"整体造型": 3, "结构": 1, "布局": 0.5, "安装方式": 0.5},
+    "产品功能": {"核心功能": 1.5, "实际兼容性": 0.5},
+    "产品材质": {"主体材质": 0.5, "主要受力部件及耐用性": 0.5},
+    "产品用途": {"实际使用需求及可替代性": 1},
+    "产品价格": {"规格可比价格": 1},
+}
+SCORE_LIMITS = {key: cap for group in RUBRIC.values() for key, cap in group.items()}
 REVIEW_GUIDANCE = (
+    f"按月销量降序逐款看图，按评分表分项给分，满分10分，达到{MIN_SCORE}分才入选。"
     "先看主体轮廓、结构及安装方式，核实核心功能和实际兼容性，再比较主体材质。"
     "按实际可替代性看用途，不能仅因卖家宣传场景不同排除。"
     "最后结合同币种、尺寸、规格、件数及配件判断价差，不能只看标价。"
@@ -124,29 +134,50 @@ def review_pages(path, folder, primary, candidates):
                                                 if r["row"] not in media]}
 
 
-def select_asins(rows, main, related, count=9):
-    """只在 Codex 按选款优先级审核通过的名单中按销量顺序选取。"""
+def similarity_score(asin, points):
+    """逐项验证并按十进制求和，避免临界分数因浮点误差被误判。"""
+    if not isinstance(points, dict) or points.keys() != SCORE_LIMITS.keys():
+        raise ValueError(f"{asin} 评分项须与评分表一致：{list(SCORE_LIMITS)}")
+    total = Decimal(0)
+    for key, cap in SCORE_LIMITS.items():
+        value = points[key]
+        if type(value) not in (int, float) or not 0 <= value <= cap:
+            raise ValueError(f"{asin} 的{key}须为 0 到 {cap} 之间的数字")
+        total += Decimal(str(value))
+    return total
+
+
+def select_asins(rows, main, scores, count=9):
+    """按月销量降序从达到门槛的候选中选取，主商品不参与评分。"""
     if not 1 <= count <= 9:
         raise ValueError("主商品占一个名额，另选 1 至 9 款竞品")
     primary, candidates = rank_candidates(rows, main)
-    related = {asin.strip().upper() for asin in related}
-    unknown = related - {r["asin"] for r in rows}
+    if not isinstance(scores, dict):
+        raise ValueError("scores 须为以 ASIN 为键的分项评分表")
+    unknown = set(scores) - {r["asin"] for r in rows}
     if unknown:
-        raise ValueError(f"相似名单含本批表外 ASIN：{sorted(unknown)}")
+        raise ValueError(f"评分含本批表外 ASIN：{sorted(unknown)}")
+    totals = {asin: similarity_score(asin, points) for asin, points in scores.items()}
     selected = [primary["asin"]]
     decisions = []
     for row in candidates:
         asin = row["asin"]
+        total = totals.get(asin)
         if len(selected) >= count + 1:
             reason = "已选满"
-        elif asin not in related:
-            reason = "未通过相似度判断"
+        elif total is None:
+            reason = "未评分"
+        elif total < MIN_SCORE:
+            reason = f"相似度低于{MIN_SCORE}分"
         else:
             selected.append(asin)
             reason = "相似竞品入选"
-        decisions.append({k: row[k] for k in ("rank", "asin", "row", "price", "sales")} | {"reason": reason})
+        decisions.append({k: row[k] for k in ("rank", "asin", "row", "price", "sales")} | {
+            "score": float(total) if total is not None else None,
+            "points": scores.get(asin), "reason": reason,
+        })
     return {"main": primary["asin"], "keyword_asins": selected, "shortfall": count + 1 - len(selected),
-            "decisions": decisions}
+            "min_score": MIN_SCORE, "decisions": decisions}
 
 
 def write_template(template: Path, output: Path, asins: list[str]) -> None:
@@ -195,7 +226,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ai-export", type=Path, required=True)
     parser.add_argument("--asin", required=True, help="主商品 ASIN")
-    parser.add_argument("--related", nargs="+", help=f"Codex 按{' → '.join(REVIEW_PRIORITY)}审核通过的竞品 ASIN")
+    parser.add_argument("--scores", type=Path, help="Codex 看图后提供的本批分项评分 JSON")
     parser.add_argument("--count", type=int, default=9, choices=range(1, 10), help="另选竞品数量，主 ASIN 固定排第一")
     parser.add_argument("--review-dir", type=Path, help="本批主图对照页及商品字段输出目录")
     parser.add_argument("--inspect-asin", help="仅补查本批中难以判断的一款商品详情，可为主商品")
@@ -203,10 +234,10 @@ def main():
     parser.add_argument("--template", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    if args.inspect_asin and (not args.site or not args.review_dir or args.related):
-        parser.error("详情补查需提供 --site 和 --review-dir，与 --related 分步执行")
-    if bool(args.template) != bool(args.output) or (args.output and not args.related):
-        parser.error("写入副本需要同时提供 --related、--template 和 --output")
+    if args.inspect_asin and (not args.site or not args.review_dir or args.scores):
+        parser.error("详情补查需提供 --site 和 --review-dir，与 --scores 分步执行")
+    if bool(args.template) != bool(args.output) or (args.output and not args.scores):
+        parser.error("写入副本需要同时提供 --scores、--template 和 --output")
     try:
         rows = read_candidates(args.ai_export)
         if args.inspect_asin:
@@ -217,7 +248,7 @@ def main():
             if target not in {r["asin"] for r in [primary, *candidates]}:
                 raise ValueError("补查对象须为本批主商品或有效销量候选")
             result = inspect_product(target, args.site, args.review_dir / "details")
-        elif not args.related:
+        elif not args.scores:
             primary, candidates = rank_candidates(rows, args.asin)
             if args.review_dir:
                 result = review_pages(args.ai_export, args.review_dir, primary, candidates)
@@ -225,7 +256,10 @@ def main():
             else:
                 result = {"main": primary, "candidates": candidates}
         else:
-            result = select_asins(rows, args.asin, args.related, args.count)
+            review = json.loads(args.scores.read_text(encoding="utf-8-sig"))
+            if not isinstance(review, dict) or review.get("main") != args.asin.strip().upper():
+                raise ValueError("评分文件的主 ASIN 与本批不符")
+            result = select_asins(rows, args.asin, review.get("scores"), args.count)
             if args.output:
                 if result["shortfall"] == args.count:
                     raise ValueError("没有可选相似竞品，未写入反查名单")
@@ -233,8 +267,9 @@ def main():
                 result["workbook"] = str(args.output)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
-    if not args.related:
-        result = {"review_priority": REVIEW_PRIORITY, "review_guidance": REVIEW_GUIDANCE, **result}
+    if not args.scores:
+        result = {"review_priority": list(RUBRIC), "rubric": RUBRIC, "min_score": MIN_SCORE,
+                  "review_guidance": REVIEW_GUIDANCE, **result}
     print(json.dumps(result, ensure_ascii=False, default=str))
 
 
