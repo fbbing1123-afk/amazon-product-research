@@ -64,10 +64,25 @@ class SelectionTests(unittest.TestCase):
         result = select_asins(self.rows, self.main, scores, count=2)
         self.assertEqual(result["keyword_asins"], [self.main, exact, higher])
         self.assertEqual([d["score"] for d in result["decisions"][:4]], [7.99, 8, 9, 10])
-        self.assertIn("低于", result["decisions"][0]["reason"])
+        self.assertEqual(result["fallback_asins"], [])
         result = select_asins(self.rows, self.main, {low: scores[low]})
-        self.assertEqual(result["keyword_asins"], [self.main])
-        self.assertEqual(result["shortfall"], 9)
+        self.assertEqual(result["keyword_asins"], [self.main, low])
+        self.assertEqual(result["shortfall"], 8)
+
+    def test_fill_remaining_slots_by_score_then_sales(self):
+        # 销量前四款均未到 8 分，后面的六款先入选。余下三个位置优先高分，再看销量。
+        low, tie_first, tie_last, best = self.competitors[:4]
+        first_round = self.competitors[4:10]
+        scores = dict.fromkeys(first_round, FULL)
+        scores.update({asin: {**FULL, "整体造型": value}
+                       for asin, value in [(low, 0), (tie_last, 0.5), (best, 0.99), (tie_first, 0.5)]})
+        result = select_asins(self.rows, self.main, scores)
+        self.assertEqual(result["keyword_asins"], [self.main, *first_round, best, tie_first, tie_last])
+        self.assertEqual(result["fallback_asins"], [best, tie_first, tie_last])
+        self.assertEqual(result["shortfall"], 0)
+        self.assertEqual(result["decisions"][3]["reason"], "按相似度补选")
+        self.assertEqual(select_asins(self.rows, self.main, scores, count=8)["fallback_asins"],
+                         [best, tie_first])
 
     def test_incomplete_or_invalid_points(self):
         for points in [{}, {**FULL, "布局": 0.6}, {**FULL, "安装方式": -0.1},

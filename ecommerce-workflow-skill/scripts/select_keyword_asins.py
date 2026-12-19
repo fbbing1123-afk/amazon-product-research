@@ -20,8 +20,8 @@ from shared.source_images import scan_source_images
 from keyword_backfill.seller_sprite_keyword_tool import inspect_template, unique_asins
 
 
-# 按优先级提供给看图选款的 Codex，月销量只决定查看顺序。
-MIN_SCORE = 8
+# 首轮按月销量选取，未满时再按实际得分从高到低补选。
+FIRST_ROUND_SCORE = 8
 RUBRIC = {
     "产品外观": {"整体造型": 3, "结构": 1, "布局": 0.5, "安装方式": 0.5},
     "产品功能": {"核心功能": 1.5, "实际兼容性": 0.5},
@@ -31,11 +31,12 @@ RUBRIC = {
 }
 SCORE_LIMITS = {key: cap for group in RUBRIC.values() for key, cap in group.items()}
 REVIEW_GUIDANCE = (
-    f"按月销量降序逐款看图，按评分表分项给分，满分10分，达到{MIN_SCORE}分才入选。"
+    f"按月销量降序逐款看图，满分10分，首轮选{FIRST_ROUND_SCORE}分及以上的款。"
+    "首轮未满须看完剩余候选，再按实际得分降序补选，同分优先月销量高的款。"
     "先看主体轮廓、结构及安装方式，核实核心功能和实际兼容性，再比较主体材质。"
     "按实际可替代性看用途，不能仅因卖家宣传场景不同排除。"
     "最后结合同币种、尺寸、规格、件数及配件判断价差，不能只看标价。"
-    "关键证据不足时补查当前变体详情，材质未知不等于不同。相似款不足时不凑数。"
+    "关键证据不足时补查当前变体详情，材质未知不等于不同。保留可比款的低分记录，明确不兼容的款不参与评分。"
 )
 
 
@@ -148,7 +149,7 @@ def similarity_score(asin, points):
 
 
 def select_asins(rows, main, scores, count=9):
-    """按月销量降序从达到门槛的候选中选取，主商品不参与评分。"""
+    """优先按销量选够首轮竞品，名额有余再按相似度补选。主商品免评分。"""
     if not 1 <= count <= 9:
         raise ValueError("主商品占一个名额，另选 1 至 9 款竞品")
     primary, candidates = rank_candidates(rows, main)
@@ -158,26 +159,37 @@ def select_asins(rows, main, scores, count=9):
     if unknown:
         raise ValueError(f"评分含本批表外 ASIN：{sorted(unknown)}")
     totals = {asin: similarity_score(asin, points) for asin, points in scores.items()}
-    selected = [primary["asin"]]
+    first_round, reserves = [], []
+    for row in candidates:
+        asin = row["asin"]
+        if asin not in totals:
+            continue
+        if totals[asin] >= FIRST_ROUND_SCORE:
+            first_round.append(asin)
+        else:
+            reserves.append(asin)
+    first_round = first_round[:count]
+    # 稳定排序让同分款沿用月销量降序，销量也相同时沿用原表顺序。
+    fallback = sorted(reserves, key=totals.get, reverse=True)[:count - len(first_round)]
+    selected = [primary["asin"], *first_round, *fallback]
     decisions = []
     for row in candidates:
         asin = row["asin"]
         total = totals.get(asin)
-        if len(selected) >= count + 1:
-            reason = "已选满"
+        if asin in first_round:
+            reason = "首轮入选"
+        elif asin in fallback:
+            reason = "按相似度补选"
         elif total is None:
             reason = "未评分"
-        elif total < MIN_SCORE:
-            reason = f"相似度低于{MIN_SCORE}分"
         else:
-            selected.append(asin)
-            reason = "相似竞品入选"
+            reason = "已选满"
         decisions.append({k: row[k] for k in ("rank", "asin", "row", "price", "sales")} | {
             "score": float(total) if total is not None else None,
             "points": scores.get(asin), "reason": reason,
         })
     return {"main": primary["asin"], "keyword_asins": selected, "shortfall": count + 1 - len(selected),
-            "min_score": MIN_SCORE, "decisions": decisions}
+            "first_round_score": FIRST_ROUND_SCORE, "fallback_asins": fallback, "decisions": decisions}
 
 
 def write_template(template: Path, output: Path, asins: list[str]) -> None:
@@ -268,7 +280,7 @@ def main():
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     if not args.scores:
-        result = {"review_priority": list(RUBRIC), "rubric": RUBRIC, "min_score": MIN_SCORE,
+        result = {"review_priority": list(RUBRIC), "rubric": RUBRIC, "first_round_score": FIRST_ROUND_SCORE,
                   "review_guidance": REVIEW_GUIDANCE, **result}
     print(json.dumps(result, ensure_ascii=False, default=str))
 
