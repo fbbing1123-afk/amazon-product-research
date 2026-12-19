@@ -22,18 +22,21 @@ from keyword_backfill.seller_sprite_keyword_tool import inspect_template, unique
 
 # 首轮按月销量选取，未满时再按实际得分从高到低补选。
 FIRST_ROUND_SCORE = 8
-RUBRIC = {
-    "产品外观": {"整体造型": 3, "结构": 1, "布局": 0.5, "安装方式": 0.5},
-    "产品功能": {"核心功能": 1.5, "实际兼容性": 0.5},
-    "产品材质": {"主体材质": 0.5, "主要受力部件及耐用性": 0.5},
-    "产品用途": {"实际使用需求及可替代性": 1},
-    "产品价格": {"规格可比价格": 1},
+DIMENSIONS = {
+    "产品外观": ("整体造型", "结构", "布局", "安装方式"),
+    "产品功能": ("核心功能", "实际兼容性"),
+    "产品材质": ("主体材质", "主要受力部件及耐用性"),
+    "产品用途": ("实际使用需求及可替代性",),
+    "产品价格": ("规格可比价格",),
 }
-SCORE_LIMITS = {key: cap for group in RUBRIC.values() for key, cap in group.items()}
+ITEMS = tuple(key for group in DIMENSIONS.values() for key in group)
 REVIEW_GUIDANCE = (
+    "先核实主商品品类、消费者购买目的和必要兼容条件。依据购买动机一次性分配各子项权重，"
+    "weights 合计10分，不适用项可为0，weight_reason 说明理由。同批共用权重。"
+    "matches 逐款填写各项0到100的匹配度。8分表示加权匹配度80%，不能推算购买概率。"
     f"按月销量降序逐款看图，满分10分，首轮选{FIRST_ROUND_SCORE}分及以上的款。"
     "首轮未满须看完剩余候选，再按实际得分降序补选，同分优先月销量高的款。"
-    "先看主体轮廓、结构及安装方式，核实核心功能和实际兼容性，再比较主体材质。"
+    "先判断消费者是否会为同一需求比较两款产品，再看外观、功能、材质、用途和价格。"
     "按实际可替代性看用途，不能仅因卖家宣传场景不同排除。"
     "最后结合同币种、尺寸、规格、件数及配件判断价差，不能只看标价。"
     "关键证据不足时补查当前变体详情，材质未知不等于不同。保留可比款的低分记录，明确不兼容的款不参与评分。"
@@ -135,30 +138,36 @@ def review_pages(path, folder, primary, candidates):
                                                 if r["row"] not in media]}
 
 
-def similarity_score(asin, points):
-    """逐项验证并按十进制求和，避免临界分数因浮点误差被误判。"""
-    if not isinstance(points, dict) or points.keys() != SCORE_LIMITS.keys():
-        raise ValueError(f"{asin} 评分项须与评分表一致：{list(SCORE_LIMITS)}")
-    total = Decimal(0)
-    for key, cap in SCORE_LIMITS.items():
-        value = points[key]
+def checked_items(label, values, cap):
+    """权重及各款匹配度使用相同的子项，按十进制计算保留临界分数。"""
+    if not isinstance(values, dict) or values.keys() != set(ITEMS):
+        raise ValueError(f"{label} 需要完整分项 {list(ITEMS)}")
+    for key, value in values.items():
         if type(value) not in (int, float) or not 0 <= value <= cap:
-            raise ValueError(f"{asin} 的{key}须为 0 到 {cap} 之间的数字")
-        total += Decimal(str(value))
-    return total
+            raise ValueError(f"{label} 的{key}须为 0 到 {cap} 之间的数字")
+    return {key: Decimal(str(value)) for key, value in values.items()}
 
 
-def select_asins(rows, main, scores, count=9):
+def select_asins(rows, main, matches, count=9, *, weights, weight_reason=None):
     """优先按销量选够首轮竞品，名额有余再按相似度补选。主商品免评分。"""
     if not 1 <= count <= 9:
         raise ValueError("主商品占一个名额，另选 1 至 9 款竞品")
     primary, candidates = rank_candidates(rows, main)
-    if not isinstance(scores, dict):
-        raise ValueError("scores 须为以 ASIN 为键的分项评分表")
-    unknown = set(scores) - {r["asin"] for r in rows}
+    caps = checked_items("本批权重", weights, 10)
+    if sum(caps.values()) != 10:
+        raise ValueError("本批权重合计须为 10 分")
+    if not isinstance(matches, dict):
+        raise ValueError("matches 须为以 ASIN 为键的分项匹配度表")
+    unknown = set(matches) - {r["asin"] for r in rows}
     if unknown:
         raise ValueError(f"评分含本批表外 ASIN：{sorted(unknown)}")
-    totals = {asin: similarity_score(asin, points) for asin, points in scores.items()}
+    dimension_weights = {name: float(sum(caps[k] for k in keys)) for name, keys in DIMENSIONS.items()}
+    totals, points = {}, {}
+    for asin, raw in matches.items():
+        rates = checked_items(asin, raw, 100)
+        weighted = {k: caps[k] * rates[k] / 100 for k in ITEMS}
+        totals[asin] = sum(weighted.values())
+        points[asin] = {k: float(value) for k, value in weighted.items()}
     first_round, reserves = [], []
     for row in candidates:
         asin = row["asin"]
@@ -186,9 +195,11 @@ def select_asins(rows, main, scores, count=9):
             reason = "已选满"
         decisions.append({k: row[k] for k in ("rank", "asin", "row", "price", "sales")} | {
             "score": float(total) if total is not None else None,
-            "points": scores.get(asin), "reason": reason,
+            "match_percent": float(total * 10) if total is not None else None,
+            "points": points.get(asin), "reason": reason,
         })
     return {"main": primary["asin"], "keyword_asins": selected, "shortfall": count + 1 - len(selected),
+            "weights": weights, "dimension_weights": dimension_weights, "weight_reason": weight_reason,
             "first_round_score": FIRST_ROUND_SCORE, "fallback_asins": fallback, "decisions": decisions}
 
 
@@ -238,7 +249,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ai-export", type=Path, required=True)
     parser.add_argument("--asin", required=True, help="主商品 ASIN")
-    parser.add_argument("--scores", type=Path, help="Codex 看图后提供的本批分项评分 JSON")
+    parser.add_argument("--scores", type=Path, help="Codex 提供的本批权重、判断依据和分项匹配度 JSON")
     parser.add_argument("--count", type=int, default=9, choices=range(1, 10), help="另选竞品数量，主 ASIN 固定排第一")
     parser.add_argument("--review-dir", type=Path, help="本批主图对照页及商品字段输出目录")
     parser.add_argument("--inspect-asin", help="仅补查本批中难以判断的一款商品详情，可为主商品")
@@ -271,7 +282,10 @@ def main():
             review = json.loads(args.scores.read_text(encoding="utf-8-sig"))
             if not isinstance(review, dict) or review.get("main") != args.asin.strip().upper():
                 raise ValueError("评分文件的主 ASIN 与本批不符")
-            result = select_asins(rows, args.asin, review.get("scores"), args.count)
+            if "scores" in review and "matches" not in review:
+                raise ValueError("旧评分文件使用固定分值，请按主商品重新确定权重并填写各项匹配度")
+            result = select_asins(rows, args.asin, review.get("matches"), args.count,
+                                  weights=review.get("weights"), weight_reason=review.get("weight_reason"))
             if args.output:
                 if result["shortfall"] == args.count:
                     raise ValueError("没有可选相似竞品，未写入反查名单")
@@ -280,7 +294,7 @@ def main():
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     if not args.scores:
-        result = {"review_priority": list(RUBRIC), "rubric": RUBRIC, "first_round_score": FIRST_ROUND_SCORE,
+        result = {"dimensions": DIMENSIONS, "first_round_score": FIRST_ROUND_SCORE,
                   "review_guidance": REVIEW_GUIDANCE, **result}
     print(json.dumps(result, ensure_ascii=False, default=str))
 
