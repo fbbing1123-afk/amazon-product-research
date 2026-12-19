@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from copy import copy
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -11,8 +12,10 @@ from xml.dom import minidom
 from zipfile import ZipFile
 
 from openpyxl import load_workbook
+from PIL import Image, ImageDraw, ImageOps
 
 from append_main_product import set_cell, worksheet
+from shared.source_images import scan_source_images
 from keyword_backfill.seller_sprite_keyword_tool import inspect_template, unique_asins
 
 
@@ -24,7 +27,7 @@ def read_candidates(path: Path) -> list[dict]:
             raise ValueError("需要 AI 找竞品导出的 Competitor Analysis 工作表")
         rows = book["Competitor Analysis"].iter_rows(values_only=True)
         headers = [str(h or "").strip() for h in next(rows, ())]
-        for field in ("ASIN", "父ASIN", "月销量"):
+        for field in ("ASIN", "月销量", "价格"):
             if headers.count(field) != 1:
                 raise ValueError(f"需要唯一的 {field} 列")
         result = []
@@ -33,14 +36,11 @@ def read_candidates(path: Path) -> list[dict]:
             asin = str(row.get("ASIN") or "").strip().upper()
             if not asin:
                 continue
-            parent = str(row.get("父ASIN") or "").strip().upper()
-            if parent in {"-", "--", "N/A"}:
-                parent = ""
-            if not re.fullmatch(r"[A-Z0-9]{10}", asin) or (parent and not re.fullmatch(r"[A-Z0-9]{10}", parent)):
-                raise ValueError(f"第 {number} 行 ASIN 或父ASIN 无效")
+            if not re.fullmatch(r"[A-Z0-9]{10}", asin):
+                raise ValueError(f"第 {number} 行 ASIN 无效")
             result.append({
-                "row": number, "asin": asin, "parent": parent,
-                "sales": row.get("月销量"), "name": row.get("核心产品名"),
+                "row": number, "asin": asin, "price": row.get("价格"),
+                "sales": monthly_sales(row.get("月销量")), "name": row.get("核心产品名"),
                 "features": row.get("关键特征概括"), "tags": row.get("标签"),
             })
         if not result:
@@ -57,58 +57,82 @@ def monthly_sales(value) -> int | None:
     return int(text.split(".")[0].replace(",", ""))
 
 
-def select_asins(rows, main, related, count=5, include_main=True):
-    """由当前 AI 先判断同类，脚本在该范围内按月销量取不同父体。"""
-    if count < 1:
-        raise ValueError("竞品数量须大于零")
+def rank_candidates(rows, main):
+    """主商品单列，销量相同时保持原表顺序。上游已去重父体。"""
     main = main.strip().upper()
     primary = [r for r in rows if r["asin"] == main]
     if len(primary) != 1:
         raise ValueError("需要唯一的主商品行，请核对 ASIN 或先补入主商品")
+    seen = {main}
+    candidates = []
+    for row in sorted(rows, key=lambda r: -(r["sales"] or 0)):
+        if not row["sales"] or row["asin"] in seen:
+            continue
+        seen.add(row["asin"])
+        candidates.append(dict(row, rank=len(candidates) + 1))
+    return primary[0], candidates
+
+
+def review_pages(path, folder, primary, candidates):
+    """按原工作表行号关联图片，每页重复主商品，供当前 Codex 逐款目视判断。"""
+    scan, _ = scan_source_images(path)
+    if scan["sheet"] != "Competitor Analysis":
+        raise ValueError("商品图片与 AI 竞品表不在同一页")
+    media = {p["row"]: p["media"] for p in scan["products"] if p["status"] == "present"}
+    folder.mkdir(parents=True, exist_ok=True)
+    pages = []
+    with ZipFile(path) as archive:
+        for start in range(0, len(candidates), 11):
+            items = [primary, *candidates[start:start + 11]]
+            canvas = Image.new("RGB", (1200, 310 * ((len(items) + 3) // 4)), "white")
+            draw = ImageDraw.Draw(canvas)
+            for index, row in enumerate(items):
+                x, y = (index % 4) * 300, (index // 4) * 310
+                border = "#cb3232" if not index else "#d3d9df"
+                draw.rectangle((x, y, x + 299, y + 309), outline=border, width=3)
+                label = "MAIN" if not index else f'#{row["rank"]}'
+                draw.text((x + 12, y + 9), f'{label}  {row["asin"]}', fill="#152635", font_size=19)
+                part = media.get(row["row"])
+                if part:
+                    with Image.open(BytesIO(archive.read(part))) as image:
+                        photo = ImageOps.contain(image.convert("RGBA"), (278, 232))
+                        canvas.paste(photo, (x + 150 - photo.width // 2, y + 151 - photo.height // 2), photo)
+                else:
+                    draw.text((x + 70, y + 140), "Missing image", fill="red", font_size=18)
+                price = str(row["price"] or "--").replace("€", "EUR ").replace("£", "GBP ").replace("¥", "JPY ")
+                draw.text((x + 12, y + 277), f'{row["sales"] or "-"} / mo     {price}',
+                          fill="#234659", font_size=17)
+            stem = folder / f"compare-{start // 11 + 1:02}"
+            canvas.save(stem.with_suffix(".png"))
+            stem.with_suffix(".json").write_text(json.dumps(items, ensure_ascii=False, indent=2,
+                                                             default=str), encoding="utf-8")
+            pages.append(str(stem.with_suffix(".png")))
+    return {"pages": pages, "missing_images": [r["asin"] for r in [primary, *candidates]
+                                                if r["row"] not in media]}
+
+
+def select_asins(rows, main, related, count=9):
+    """只在 Codex 对照主图、功能、用途和价格后通过的名单中顺序选取。"""
+    if not 1 <= count <= 9:
+        raise ValueError("主商品占一个名额，另选 1 至 9 款竞品")
+    primary, candidates = rank_candidates(rows, main)
     related = {asin.strip().upper() for asin in related}
     unknown = related - {r["asin"] for r in rows}
     if unknown:
-        raise ValueError(f"同类名单含本批表外 ASIN：{sorted(unknown)}")
-
-    # 同一商品重复导出时，优先使用已知的父体关系。
-    parents = {}
-    for row in rows:
-        asin, parent = row["asin"], row["parent"]
-        if parent and parents.setdefault(asin, parent) != parent:
-            raise ValueError(f"{asin} 对应多个父 ASIN，请核对原表")
-    seen = {main, parents.get(main, main)}
-    selected = [main] if include_main else []
+        raise ValueError(f"相似名单含本批表外 ASIN：{sorted(unknown)}")
+    selected = [primary["asin"]]
     decisions = []
-    ranked = []
-    for row in rows:
+    for row in candidates:
         asin = row["asin"]
-        sales = monthly_sales(row["sales"])
-        detail = dict(row=row["row"], asin=asin, parent=parents.get(asin), sales=sales)
-        decisions.append(detail)
-        if asin == main:
-            detail["reason"] = "主商品入选" if include_main else "仅作对照"
-        elif parents.get(asin, asin) in seen or asin in seen:
-            detail["reason"] = "主商品同父体"
+        if len(selected) >= count + 1:
+            reason = "已选满"
         elif asin not in related:
-            detail["reason"] = "未列为同类竞品"
-        elif not sales:
-            detail["reason"] = "月销量缺失、无效或为零"
-        else:
-            ranked.append(detail)
-
-    # 稳定排序，月销量相同按导出行序；缺父体时仅按自身 ASIN 去重。
-    for item in sorted(ranked, key=lambda d: -d["sales"]):
-        asin = item["asin"]
-        family = item["parent"] or asin
-        if asin in seen or family in seen:
-            item["reason"] = "重复 ASIN 或同父体"
-        elif len(selected) >= count + int(include_main):
-            item["reason"] = "超出选取数量"
+            reason = "未通过相似度判断"
         else:
             selected.append(asin)
-            seen.update((asin, family))
-            item["reason"] = "同类月销量入选"
-    return {"keyword_asins": selected, "shortfall": count + int(include_main) - len(selected),
+            reason = "相似竞品入选"
+        decisions.append({k: row[k] for k in ("rank", "asin", "row", "price", "sales")} | {"reason": reason})
+    return {"main": primary["asin"], "keyword_asins": selected, "shortfall": count + 1 - len(selected),
             "decisions": decisions}
 
 
@@ -116,8 +140,8 @@ def write_template(template: Path, output: Path, asins: list[str]) -> None:
     """只替换市场调研 A3，在提交副本前用实际反查入口核对名单。"""
     if output.exists() or output.suffix.lower() != ".xlsx":
         raise ValueError("输出必须是新的 .xlsx 文件")
-    if not asins or unique_asins(asins) != asins:
-        raise ValueError("反查名单为空、重复或 ASIN 格式错误")
+    if not 1 <= len(asins) <= 10 or unique_asins(asins) != asins:
+        raise ValueError("反查名单须包含 1 至 10 个不同的有效 ASIN")
     book = load_workbook(template, read_only=True, rich_text=True)
     try:
         sheets = [ws for ws in book if ws.title.strip().endswith("市场调研")]
@@ -158,9 +182,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ai-export", type=Path, required=True)
     parser.add_argument("--asin", required=True, help="主商品 ASIN")
-    parser.add_argument("--related", nargs="+", help="当前 AI 判定的全部同类竞品 ASIN，省略时仅列出候选")
-    parser.add_argument("--count", type=int, default=5, help="竞品数量，不含主商品")
-    parser.add_argument("--exclude-main", action="store_true", help="只查竞品")
+    parser.add_argument("--related", nargs="+", help="Codex 看图并核对功能、用途和价格后通过的竞品 ASIN")
+    parser.add_argument("--count", type=int, default=9, choices=range(1, 10), help="另选竞品数量，主 ASIN 固定排第一")
+    parser.add_argument("--review-dir", type=Path, help="本批主图对照页及商品字段输出目录")
     parser.add_argument("--template", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
@@ -169,12 +193,17 @@ def main():
     try:
         rows = read_candidates(args.ai_export)
         if not args.related:
-            result = {"main": args.asin, "candidates": rows}
+            primary, candidates = rank_candidates(rows, args.asin)
+            if args.review_dir:
+                result = review_pages(args.ai_export, args.review_dir, primary, candidates)
+                result.update(main=primary["asin"], candidate_count=len(candidates))
+            else:
+                result = {"main": primary, "candidates": candidates}
         else:
-            result = select_asins(rows, args.asin, args.related, args.count, not args.exclude_main)
+            result = select_asins(rows, args.asin, args.related, args.count)
             if args.output:
                 if result["shortfall"] == args.count:
-                    raise ValueError("没有可选同类竞品，未写入反查名单")
+                    raise ValueError("没有可选相似竞品，未写入反查名单")
                 write_template(args.template, args.output, result["keyword_asins"])
                 result["workbook"] = str(args.output)
     except (OSError, ValueError) as exc:
