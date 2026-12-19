@@ -27,7 +27,7 @@
 ## 3. 市场调研内容
 
 - 类目：使用 `capture_sellersprite_categories.py`，插件区域出现后等满20秒，每批1–5项，`--start`续跑。原尺寸浮动；已有报告可 `--capture-only` 后用 `refresh_sellersprite_category_images.py` ZIP定点替换。销量和数量占比分行，保持底色和格式。
-- 指标与本地图：`populate_market_summary.py --input 当前检查点 --data-dir 本批目录` 准备统计；`chart-runtime/render_section3_echarts.mjs` 按产生的summary渲染；再传 `--output`、`--chart-dir` 填入12指标和六张品牌/上架时间图。指标按标签定位，整数显示但不舍弃精度，不新增市场分析页。
+- 指标与本地图：`populate_market_summary.py --input 当前检查点 --data-dir 本批目录` 准备统计。用 `node chart-runtime/render_section3_echarts.mjs 本批目录/source_records.json 本批图表目录` 渲染，不能把指标汇总 market_metrics.json 当成明细。再传 `--output`、`--chart-dir` 填入12指标和六张品牌/上架时间图。指标按标签定位，整数显示但不舍弃精度，不新增市场分析页。
 - 网页报告：`scripts/build_amazon_collection_link.py --workbook 当前检查点 --output-dir 本批目录` 本地生成集合链接。核验站点后打开，卖家精灵加载更多直到按钮消失，点击市场分析，待生成成功后点击弹窗 `#content-ext-main` 内“立即查看”。见[链接规则](asin_collection_links.md)。
 - 保存报告准确URL、源ASIN数、前台结果数、插件数、报告样本数。报告样本少于前台条数可正常发生，不篡改图中样本数。
 - `capture_sellersprite_report_charts.py --report-url 准确网址 --loaded-count 实际加载数 --output-dir 本批三图目录` 截三图；`insert_sellersprite_screenshots.py` 按当前Review、Rating、价格标签定位到右侧图框左上角，原尺寸浮动，不缩放、不居中适配。结论区由后续市场分析阶段填写，截图入口仅放图。

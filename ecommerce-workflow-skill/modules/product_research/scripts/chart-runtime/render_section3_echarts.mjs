@@ -384,6 +384,17 @@ async function renderOption(browser, cell, option) {
     const chart = window.echarts.init(el, null, { renderer: "svg" });
     chart.setOption(chartOption);
   }, option);
+  // 按实际渲染出的文字和扇区检查六张环图。真实零销量或无有效年份时允许空环。
+  if (option.series[0].type === "pie") {
+    const rendered = await page.locator("#chart svg").evaluate((svg) => ({
+      labels: Array.from(svg.querySelectorAll("text"), (node) => node.textContent.trim()),
+      sectors: svg.querySelectorAll("path[d*='A']").length,
+    }));
+    if (!rendered.labels.includes(option.title.subtext) ||
+        (option.series[0].data.length && !rendered.sectors)) {
+      throw new Error(`${cell} 图表未正确显示合计或扇区，请检查本批数据并重新生成`);
+    }
+  }
   await page.locator("#chart").screenshot({
     path: path.join(OUTPUT_DIR, `${cell}_hires.png`),
     omitBackground: false,
@@ -415,7 +426,10 @@ async function findBrowserExecutable() {
 
 async function main() {
   const summary = JSON.parse(await fs.readFile(SUMMARY_PATH, "utf8"));
-  const records = summary.source_records || [];
+  const records = summary?.source_records;
+  if (!Array.isArray(records) || !records.length) {
+    throw new Error("缺少商品明细 source_records，请使用本批 source_records.json 制图，不能使用 market_metrics.json");
+  }
   await fs.mkdir(OUTPUT_DIR, { recursive: true });
   const currencySymbol = inferCurrencySymbol(records);
   const revenueTitle = `\u6708\u9500\u552e\u989d(${currencySymbol})`;
