@@ -7,7 +7,7 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 
 ## 当前唯一执行流程
 
-开发中的自动获取竞品前置入口见[AI 找竞品原始表导出](docs/ai_competitor.md)。用户要求 AI 找竞品时，可按单个主 ASIN 和指定站点独立执行 `scripts/run_ai_competitor.py`，交付卖家精灵原始 Excel 后结束本阶段。竞品筛选及完整数据源采集等待后续规则。
+开发中的自动获取竞品入口见[AI 找竞品及拓展流量词选取](docs/ai_competitor.md)。仅要求 AI 找竞品时独立执行 `scripts/run_ai_competitor.py` 并交付原表。要求从 AI 竞品表选取拓展流量词 ASIN 时，按文档核对主商品，由当前 Codex 逐款判断同类，再调用 `scripts/select_keyword_asins.py` 排序去重。默认主商品加最多 5 款同类热销竞品。用户指定名单优先，正常已有 A3 输入保持原流程。仅选取时不启动网页反查，不将这组 ASIN 写入竞品分析 A1。
 
 本项目采用当前最新版流程。用户不必选择版本。先读[使用指南](docs/使用指南.md)、[阶段执行顺序](docs/new_workflow_trial.md)，交付前读[验收规范](docs/delivery_checks.md)。只运行用户要求的范围；已有结果从检查点续跑。
 
