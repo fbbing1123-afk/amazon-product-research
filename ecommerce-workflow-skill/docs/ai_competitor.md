@@ -11,10 +11,10 @@ $runtime = Get-Content -LiteralPath '.workflow-state/runtime.json' -Raw | Conver
 & $runtime.python scripts/run_ai_competitor.py --asin B0HC74BBHL
 ```
 
-默认美国站、50 个相关竞品、开启变体去重。可用站点为 `US JP UK DE FR IT ES CA IN MX`，数量可选 `20 30 50 75 100 150`。生成一次报告会使用卖家精灵额度。
+默认美国站，选择「150个相关竞品」并开启变体去重。仅在用户指定其他数量时改档。可用站点为 `US JP UK DE FR IT ES CA IN MX`，数量可选 `20 30 50 75 100 150`。生成一次报告会使用卖家精灵额度。
 
 ```powershell
-& $runtime.python scripts/run_ai_competitor.py --asin B0HC74BBHL --site US --competitor-count 50 --output-dir .\outputs\ai-competitor
+& $runtime.python scripts/run_ai_competitor.py --asin B0HC74BBHL --site US --competitor-count 150 --output-dir .\outputs\ai-competitor
 ```
 
 仅准备与核对表单可使用 `--prepare-only`，该模式不提交报告。正常运行会核对站点、ASIN、数量、变体去重，再提交一次，记录任务 ID 并等待报告完成。

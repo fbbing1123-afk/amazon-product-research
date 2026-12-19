@@ -7,6 +7,8 @@ description: 使用本地 Python、Playwright 和卖家精灵插件，把亚马�
 
 ## 当前唯一执行流程
 
+卖家精灵「AI 找竞品」新建报告默认选择「150个相关竞品」，开启变体去重。仅在用户明确指定其他数量时改档。按实际导出数量筛选，拓展流量词仍用主 ASIN 加最多 9 款相似竞品。
+
 开发中的自动获取竞品入口见[AI 找竞品及拓展流量词选取](docs/ai_competitor.md)。仅要求 AI 找竞品时独立执行 `scripts/run_ai_competitor.py` 并交付原表。从 AI 竞品表自动选取拓展流量词 ASIN 时，先运行 `scripts/select_keyword_asins.py --review-dir` 生成销量降序对照页。当前 Codex 必须实际查看图片，优先判断外观，再核对功能、用途和价格，按序选满 9 款相似竞品即止。主 ASIN 固定第一，合计最多 10 个，不重复按父体去重。用户指定名单优先，正常已有 A3 输入保持原流程。仅选取时不启动网页反查，不将这组 ASIN 写入竞品分析 A1。
 
 本项目采用当前最新版流程。用户不必选择版本。先读[使用指南](docs/使用指南.md)、[阶段执行顺序](docs/new_workflow_trial.md)，交付前读[验收规范](docs/delivery_checks.md)。只运行用户要求的范围；已有结果从检查点续跑。

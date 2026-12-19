@@ -21,7 +21,7 @@ from shared.browser_tabs import track_task_page, complete_task_page, close_compl
 
 AI_COMPETITOR_URL = "https://www.sellersprite.com/v3/ai-history/cl"
 DEFAULT_SITE = "US"
-DEFAULT_COMPETITOR_COUNT = 50
+DEFAULT_COMPETITOR_COUNT = 150
 
 SITE_LABELS = {
     "US": "美国站",
@@ -447,6 +447,7 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         default=DEFAULT_COMPETITOR_COUNT,
         choices=COMPETITOR_COUNTS,
+        help="AI 找竞品数量档位，默认 %(default)s 个",
     )
     parser.add_argument(
         "--timeout", type=float, default=900, help="等待报告完成的秒数"
