@@ -185,14 +185,26 @@ def main():
     parser.add_argument("--related", nargs="+", help="Codex 看图并核对功能、用途和价格后通过的竞品 ASIN")
     parser.add_argument("--count", type=int, default=9, choices=range(1, 10), help="另选竞品数量，主 ASIN 固定排第一")
     parser.add_argument("--review-dir", type=Path, help="本批主图对照页及商品字段输出目录")
+    parser.add_argument("--inspect-asin", help="仅补查本批中难以判断的一款商品详情，可为主商品")
+    parser.add_argument("--site", help="详情补查使用本批 AI 报告的站点")
     parser.add_argument("--template", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.inspect_asin and (not args.site or not args.review_dir or args.related):
+        parser.error("详情补查需提供 --site 和 --review-dir，与 --related 分步执行")
     if bool(args.template) != bool(args.output) or (args.output and not args.related):
         parser.error("写入副本需要同时提供 --related、--template 和 --output")
     try:
         rows = read_candidates(args.ai_export)
-        if not args.related:
+        if args.inspect_asin:
+            from keyword_backfill.product_detail import inspect_product
+
+            primary, candidates = rank_candidates(rows, args.asin)
+            target = args.inspect_asin.strip().upper()
+            if target not in {r["asin"] for r in [primary, *candidates]}:
+                raise ValueError("补查对象须为本批主商品或有效销量候选")
+            result = inspect_product(target, args.site, args.review_dir / "details")
+        elif not args.related:
             primary, candidates = rank_candidates(rows, args.asin)
             if args.review_dir:
                 result = review_pages(args.ai_export, args.review_dir, primary, candidates)
