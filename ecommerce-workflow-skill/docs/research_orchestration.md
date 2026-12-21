@@ -29,6 +29,8 @@ $runtime = Get-Content '.workflow-state/runtime.json' -Raw -Encoding UTF8 | Conv
 2. `selection` 按[评分规则](ai_competitor.md)查看本批对照页和缺图清单，补查详情。生成含 main、weights、weight_reason、matches 的评分 JSON。无法比较的有效销量候选在 excluded 中按 ASIN 写明原因。按全部已评分商品选前 6 款，不能在反查 9 款已满时提前结束本轮评估。用 `run --run-dir 本批目录 --scores 评分.json --product-name 产品简称` 交回。单独的 `product_name` 待办只需传入简称。
 3. 核对 `lists.json` 中的市场、反查和竞品名单，确认未将评分作为市场门槛。准备完成后同目录转入 `workflow.json`，继续照下文运行。两份检查点分别记录准备和实际业务进度。
 
+生成数据源时按 ASIN 整行标记。明确指定的主商品用红字、无底色，候选表也用红字。其余商品进入竞品分析用橙底，仅进入拓展流量词用黄底，未入选无底色。未指定主商品时不推断主款。颜色只用于查看，两组名单有交集时仍各自完整执行。
+
 ## 启动与范围
 
 先按[运行说明](runtime_operations.md)检查环境、启动项目浏览器并完成必要登录，再从Skill根目录执行。代理/网络预检没有加入本功能。

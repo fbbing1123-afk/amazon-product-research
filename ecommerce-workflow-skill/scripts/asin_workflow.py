@@ -145,7 +145,7 @@ def prepare(args):
             except (OSError, ValueError):
                 cache.unlink(missing_ok=True)
         pool = directory / 'candidates.xlsx'
-        write_candidates(raw, products, images, pool)
+        write_candidates(raw, products, images, pool, main=main)
         rows = read_candidates(pool)
         primary, candidates = rank_candidates(rows, main)
         review = read_json(state['scores']) if state.get('scores') else {}
@@ -180,7 +180,7 @@ def prepare(args):
         if not state.get('name'):
             return wait('product_name', '根据主商品或用户指定名称确定产品简称，用 run --product-name 交回。')
         output = directory / 'prepared.xlsx'
-        write_report(products, images, site, state['name'], keywords, competitors, output)
+        write_report(products, images, site, state['name'], keywords, competitors, output, main=state['main'])
         context = workbook_context(output, site, image_preflight=True)
         if context['keyword_asins'] != keywords or context['competitor_asins'] != competitors:
             raise ValueError('两组名单与模板回读结果不一致')

@@ -75,10 +75,39 @@ class AsinWorkflowTests(unittest.TestCase):
         self.assertEqual(book.worksheets[0]['A3'].value, '●竞品关键词反查 ' + self.asins[4])
         self.assertEqual(book.worksheets[1]['A1'].value, '4. 竞品分析-DE：' + self.asins[3])
         self.assertEqual(book.worksheets[2].max_row, 14)
+        self.assertIsNone(book.worksheets[2]['C2'].fill.patternType)
+        self.assertNotEqual(book.worksheets[2]['C2'].font.color and book.worksheets[2]['C2'].font.color.value,
+                            'FFFF0000')
+        self.assertEqual(book.worksheets[2]['C5'].fill.fgColor.rgb, 'FFFFA500')
+        self.assertEqual(book.worksheets[2]['C6'].fill.fgColor.rgb, 'FFFFFF00')
         self.assertEqual(book.worksheets[2]['V13'].value, 0)
         self.assertIsNone(book.worksheets[2]['V14'].value)
         book.close()
         self.assertEqual(self.source.read_bytes(), original)
+
+    def test_marks_actual_lists_and_clears_template_highlights(self):
+        self.assertEqual(self.invoke('start', '--products', self.source, '--asin', self.primary,
+                                     '--scope', 'prepare', '--scores', self.scores,
+                                     '--product-name', '支架'), 0)
+        pool = load_workbook(self.batch / 'candidates.xlsx')
+        self.assertEqual(pool.active['B2'].font.color.rgb, 'FFFF0000')
+        pool.close()
+        book = load_workbook(self.batch / 'prepared.xlsx')
+        sheet = book.worksheets[2]
+        # 第十个候选仅进入竞品名单，靠前的候选有些同时参与两项。
+        for row in list(sheet.rows)[1:]:
+            asin = row[2].value
+            for cell in row:
+                if asin == self.primary:
+                    self.assertEqual(cell.font.color.rgb, 'FFFF0000')
+                    self.assertIsNone(cell.fill.patternType)
+                elif asin in self.asins[1:6] or asin == self.asins[10]:
+                    self.assertEqual(cell.fill.fgColor.rgb, 'FFFFA500')
+                elif asin in self.asins[6:10]:
+                    self.assertEqual(cell.fill.fgColor.rgb, 'FFFFFF00')
+                else:
+                    self.assertIsNone(cell.fill.patternType)
+        book.close()
 
     def test_scopes_hand_off_only_requested_list(self):
         for scope, flag, stage in [('market', '--keyword-asins', 'source_images'),

@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.rich_text import CellRichText
+from openpyxl.styles import PatternFill
 from openpyxl.utils import get_column_letter
 
 from append_main_product import product_fields
@@ -95,7 +96,23 @@ def save_with_images(book, output, images):
         ready.replace(output)
 
 
-def write_candidates(raw, products, images, output):
+def mark_product_row(row, asin, main, keywords=(), competitors=()):
+    """主款红字优先，其次为竞品橙底、反查黄底。清除模板示例底色。"""
+    fill = PatternFill()
+    if asin == main:
+        for cell in row:
+            font = copy(cell.font)
+            font.color = 'FFFF0000'
+            cell.font = font
+    elif asin in competitors:
+        fill = PatternFill('solid', fgColor='FFFFA500')
+    elif asin in keywords:
+        fill = PatternFill('solid', fgColor='FFFFFF00')
+    for cell in row:
+        cell.fill = fill
+
+
+def write_candidates(raw, products, images, output, *, main=None):
     """复用独立选款模块的表结构。评分依据沿用 AI 导出，缺失时使用商品明细。"""
     book = Workbook()
     sheet = book.active
@@ -112,6 +129,8 @@ def write_candidates(raw, products, images, output):
             if value in (None, ''):
                 value = fields.get(name, record.get(name))
             put(sheet.cell(index, col), value)
+        if asin == main:
+            mark_product_row(sheet[index], asin, main)
         sheet.row_dimensions[index].height = 90
     save_with_images(book, output, images)
 
@@ -121,7 +140,7 @@ def header_key(key):
     return re.sub(r'[(（](?:[A-Z]{0,3}[$€£¥￥]|USD|CAD|GBP|EUR)[）)]$', '', key.strip(), flags=re.I).lower()
 
 
-def write_report(products, images, site, name, keywords, competitors, output):
+def write_report(products, images, site, name, keywords, competitors, output, *, main=None):
     """只使用仓库内置模板，移除全部示例行和旧目标，两份名单分别写入。"""
     template = Path(__file__).resolve().parents[1] / 'assets' / '产品调研模板.xlsx'
     book = load_workbook(template, rich_text=True)
@@ -176,6 +195,7 @@ def write_report(products, images, site, name, keywords, competitors, output):
                 except ValueError:
                     pass
             put(cell, value)
+        mark_product_row(source[n], asin, main, keywords, competitors)
     source.auto_filter.ref = f'A1:{get_column_letter(len(headers))}{len(products)+1}'
     save_with_images(book, output, images)
     if collection_from_workbook(output, site)['asins'] != list(products):
