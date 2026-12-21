@@ -181,6 +181,9 @@ def select_asins(rows, main, matches, count=9, *, weights, weight_reason=None):
     # 稳定排序让同分款沿用月销量降序，销量也相同时沿用原表顺序。
     fallback = sorted(reserves, key=totals.get, reverse=True)[:count - len(first_round)]
     selected = [primary["asin"], *first_round, *fallback]
+    # 竞品分析从全部已评分候选中选，不受反查名额及首轮门槛影响。
+    ranked = sorted((r["asin"] for r in candidates if r["asin"] in totals),
+                    key=totals.get, reverse=True)
     decisions = []
     for row in candidates:
         asin = row["asin"]
@@ -199,6 +202,7 @@ def select_asins(rows, main, matches, count=9, *, weights, weight_reason=None):
             "points": points.get(asin), "reason": reason,
         })
     return {"main": primary["asin"], "keyword_asins": selected, "shortfall": count + 1 - len(selected),
+            "competitor_asins": [primary["asin"], *ranked[:6]],
             "weights": weights, "dimension_weights": dimension_weights, "weight_reason": weight_reason,
             "first_round_score": FIRST_ROUND_SCORE, "fallback_asins": fallback, "decisions": decisions}
 

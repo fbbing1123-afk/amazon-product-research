@@ -71,7 +71,7 @@ def worksheet(archive, title):
     return xml._resolve('xl/workbook.xml', rels[item.getAttributeNS(xml.OFFICE, 'id')].getAttribute('Target'))
 
 
-def scan_source_images(path):
+def scan_source_images(path, *, skip_invalid=False):
     """逐商品核验图片关系和媒体，空公式、断链及损坏媒体不算已有图片。"""
     book = load_workbook(path, rich_text=True)
     try:
@@ -96,6 +96,9 @@ def scan_source_images(path):
             if not asin:
                 continue
             if not ASIN.fullmatch(asin):
+                # 仅在读取原始候选图时允许跳过已记录的无效行，成品检查仍严格校验。
+                if skip_invalid:
+                    continue
                 raise ValueError(f'商品源第{cells[0].row}行ASIN无效')
             cell = cells[column-1]
             urls = []

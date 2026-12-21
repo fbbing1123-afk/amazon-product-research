@@ -106,7 +106,8 @@ def workbook_context(path, site=None, *, image_preflight=False):
         market = next((s for s in book if s.title.strip().endswith('市场调研')), None)
         competitor = next((s for s in book if s.title.strip().endswith('竞品分析')), None)
         keywords = list(dict.fromkeys(gates.ASIN_PATTERN.findall(str(market['A3'].value or '').upper()))) if market else []
-        asins = competitor_asins(competitor) if competitor else []
+        # 市场和关键词范围允许空竞品名单，评论阶段由 new_run 单独核验。
+        asins = competitor_asins(competitor, allow_empty=True) if competitor else []
         try:
             source = source_sheet(book)
         except ValueError:
@@ -592,12 +593,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
     start = sub.add_parser('start', help='建立本批并持续执行至完成或需要AI任务')
-    start.add_argument('--source', type=Path, required=True)
-    start.add_argument('--scope', choices=SCOPES, default='full')
+    start.add_argument('--source', type=Path, help='沿用已填写的调研模板')
+    start.add_argument('--asin', help='主商品 ASIN')
+    start.add_argument('--products', type=Path, help='自带商品数据源，跳过 AI 找竞品')
+    start.add_argument('--competitor-count', type=int, default=150)
+    start.add_argument('--keyword-asins', help='指定反查名单，以 / 分隔')
+    start.add_argument('--competitor-asins', help='指定分析名单，以 / 分隔')
+    start.add_argument('--scope', choices=(*SCOPES, 'select', 'prepare'), default='full')
     start.add_argument('--site')
     start.add_argument('--postal-code')
     run = sub.add_parser('run', help='从检查点续跑，已成功阶段不再执行')
     run.add_argument('--retry', action='store_true')
+    for command in (start, run):
+        command.add_argument('--ai-export', type=Path, help='复用已有 AI 找竞品导出')
+        command.add_argument('--task-id', help='继续已提交的 AI 找竞品任务')
+        command.add_argument('--product-export', type=Path, help='按 ASIN 匹配的商品明细导出')
+        command.add_argument('--product-name', help='用于页签的产品简称')
+        command.add_argument('--scores', type=Path, help='本批动态评分及排除原因')
     accept = sub.add_parser('accept', help='只读验收AI或独立入口已完成的成果，再继续后续阶段')
     accept.add_argument('--stage', choices=STAGES, required=True)
     accept.add_argument('--result', type=Path, required=True)
@@ -612,8 +624,24 @@ def main():
     args = parser.parse_args()
     try:
         with run_lock(args.run_dir):
-            workflow = (new_run(args.source, args.run_dir, args.scope, args.site, args.postal_code)
-                        if args.action == 'start' else Workflow(args.run_dir))
+            preparing = (args.run_dir / 'selection.json').exists() and not (args.run_dir / 'workflow.json').exists()
+            if args.action == 'start' and args.source:
+                if (preparing or args.scope not in SCOPES or args.asin or args.products or args.ai_export
+                        or args.keyword_asins or args.competitor_asins or args.scores or args.product_export
+                        or args.product_name or args.task_id):
+                    raise ValueError('已填模板与新选款入口分开使用，请核对来源、范围与批次目录')
+                workflow = new_run(args.source, args.run_dir, args.scope, args.site, args.postal_code)
+            elif args.action == 'start' or preparing:
+                if args.action not in ('start', 'run', 'status'):
+                    raise ValueError('选款阶段使用 run 接续或 status 查询')
+                from asin_workflow import prepare
+                state = prepare(args)
+                if state['status'] != 'ready' or args.action == 'status':
+                    print(json.dumps(state, ensure_ascii=False, indent=2))
+                    return 0 if state['status'] == 'completed_scope' else 2
+                workflow = new_run(state['workbook'], args.run_dir, state['scope'], state['site'], state['postal'])
+            else:
+                workflow = Workflow(args.run_dir)
             if args.action == 'reset':
                 workflow.reset(args.stage, args.reason)
                 code = 2

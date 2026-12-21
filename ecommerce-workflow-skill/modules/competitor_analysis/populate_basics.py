@@ -60,7 +60,7 @@ def find_label_row(worksheet, label: str) -> int:
     raise ValueError(f"工作表“{worksheet.title}”中找不到“{label}”行。")
 
 
-def competitor_asins(worksheet) -> list[str]:
+def competitor_asins(worksheet, *, allow_empty=False) -> list[str]:
     found: list[str] = []
     seen: set[str] = set()
     for row in worksheet.iter_rows(min_row=1, max_row=min(5, worksheet.max_row)):
@@ -74,7 +74,7 @@ def competitor_asins(worksheet) -> list[str]:
                     if asin not in seen:
                         seen.add(asin)
                         found.append(asin)
-    if not found:
+    if not found and not allow_empty:
         raise ValueError("竞品分析页顶部没有找到竞品 ASIN。")
     return found
 

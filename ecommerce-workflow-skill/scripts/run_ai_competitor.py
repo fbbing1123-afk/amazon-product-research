@@ -102,15 +102,19 @@ def workbook_summary(path: Path) -> dict[str, object]:
                 raise FlowError("竞品表缺少 ASIN 列")
             asin_index = header.index("ASIN")
             data_rows = 0
+            invalid_rows = []
             for row in rows:
                 value = str(row[asin_index] or "").strip().upper() if len(row) > asin_index else ""
                 if not value:
                     continue
                 if not re.fullmatch(r"[A-Z0-9]{10}", value):
-                    raise FlowError(f"竞品表存在无效 ASIN：{value!r}")
+                    invalid_rows.append(value)
+                    continue
                 data_rows += 1
             dimension = sheet.calculate_dimension(force=True)
             if not data_rows:
+                if invalid_rows:
+                    raise FlowError("竞品表仅含无效 ASIN")
                 raise FlowError("竞品表没有有效商品数据")
         finally:
             workbook.close()
@@ -120,6 +124,7 @@ def workbook_summary(path: Path) -> dict[str, object]:
     return {
         "size": path.stat().st_size,
         "data_rows": data_rows,
+        "invalid_asins": invalid_rows,
         "dimension": dimension,
     }
 
@@ -293,7 +298,7 @@ def prepare_form(
 
 
 def submit_and_export(
-    page, asin: str, timeout: float, destination: Path
+    page, asin: str, timeout: float, destination: Path, on_task=None
 ) -> tuple[str, dict[str, object]]:
     previous_task_ids = {
         str(item.get("taskId"))
@@ -308,6 +313,8 @@ def submit_and_export(
     submit.click()
 
     task_id = wait_for_submission(page, previous_task_ids, asin)
+    if on_task:
+        on_task(task_id)
     print(f"[已提交] taskId={task_id}", flush=True)
     wait_for_completion(page, task_id, timeout)
     summary = export_completed_report(page, asin, task_id, destination)
@@ -360,6 +367,7 @@ def run(
     destination: Path,
     prepare_only: bool = False,
     existing_task_id: str | None = None,
+    on_task=None,
 ) -> dict[str, object]:
     normalized_asin = normalize_asin(asin)
     site_code, count = validate_settings(site, competitor_count)
@@ -415,7 +423,7 @@ def run(
             }
 
         task_id, summary = submit_and_export(
-            page, normalized_asin, timeout, destination
+            page, normalized_asin, timeout, destination, on_task
         )
         complete_task_page(page)
         close_completed_task_page(page)

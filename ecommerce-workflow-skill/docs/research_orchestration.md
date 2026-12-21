@@ -6,6 +6,29 @@
 
 脚本返回失败或暂停时，按[AI自主恢复](ai_recovery.md)交回当前Codex继续诊断与处理，不直接转成用户待办。next-task同时提供该恢复指引。即使具体脚本没有自动重试循环，Codex仍应核验日志、文件及页面，选择其它工具、独立入口或定点修复，然后自行执行--retry、恢复recipe或accept；不要求用户先确认是否继续。真实需要本人登录/验证/权限等才请求必要帮助。
 
+## 从主商品或自带数据源开始
+
+已填写的模板使用下节原入口。新建调研可以从主商品、已有 AI 报告、用户商品表或指定名单开始。启动前按运行说明初始化项目环境和专用浏览器。以下命令在 Skill 根目录执行，各批使用独立目录。
+
+```powershell
+$runtime = Get-Content '.workflow-state/runtime.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+& $runtime.python scripts/run_research.py start --asin B0HPKDSTS6 --site US --scope full --run-dir .workflow-state/runs/鲜食机
+& $runtime.python scripts/run_research.py start --asin B0HPKDSTS6 --products 商品表.xlsx --scope select --run-dir .workflow-state/runs/选款
+& $runtime.python scripts/run_research.py start --products 商品表.xlsx --keyword-asins B0HPKDSTS6/B0FCFVNFW2 --competitor-asins B0HPKDSTS6/B0HLCKB86F --product-name 宠物鲜食机 --scope prepare --run-dir .workflow-state/runs/准备
+& $runtime.python scripts/run_research.py start --site US --scope keywords --keyword-asins B0HPKDSTS6/B0FCFVNFW2 --product-name 宠物鲜食机 --run-dir .workflow-state/runs/只反查
+& $runtime.python scripts/run_research.py start --site US --scope competitor --competitor-asins B0HPKDSTS6/B0HLCKB86F --product-name 宠物鲜食机 --run-dir .workflow-state/runs/只分析
+```
+
+- `--products` 使用用户商品表，跳过找竞品。表中需要唯一 ASIN 列，建议使用卖家精灵商品导出。以该表有效商品为样本。给出主 ASIN 时补入缺失的主商品。直接指定所需名单时可省略主 ASIN，保持用户顺序。只反查或只分析且已给名单时，可直接用名单启动。
+- `--asin` 默认使用 150 档报告，复用原始报告加 `--ai-export 文件.xlsx`。状态不明时先核对历史任务与下载，再用 `run --task-id` 或 `run --ai-export` 接回。站点以完整流程支持范围为准。
+- `select` 只输出三组名单和选款依据，`prepare` 再输出 `prepared.xlsx`，均不进入网页反查或评论下载。下一次可复用相同资料和评分，或用 `--source prepared.xlsx`。完整范围自动接入原调度。只补评价使用已填写的报告和 `--scope reviews`。
+
+准备阶段以 `selection.json` 记录批次，返回 2 时当前 Codex 读 `next-task.json` 继续，不让用户手动执行以下步骤。
+
+1. `product_export` 按待办里的 ASIN 和集合链接获取卖家精灵商品明细。检查实际站点及精确 ASIN，按需分批导出后合并为一张表。用 `run --run-dir 本批目录 --product-export 商品明细.xlsx` 交回。明细多出的商品不加入市场，`missing_details` 中的商品保留并核对必要缺项。
+2. `selection` 按[评分规则](ai_competitor.md)查看本批对照页和缺图清单，补查详情。生成含 main、weights、weight_reason、matches 的评分 JSON。无法比较的有效销量候选在 excluded 中按 ASIN 写明原因。按全部已评分商品选前 6 款，不能在反查 9 款已满时提前结束本轮评估。用 `run --run-dir 本批目录 --scores 评分.json --product-name 产品简称` 交回。单独的 `product_name` 待办只需传入简称。
+3. 核对 `lists.json` 中的市场、反查和竞品名单，确认未将评分作为市场门槛。准备完成后同目录转入 `workflow.json`，继续照下文运行。两份检查点分别记录准备和实际业务进度。
+
 ## 启动与范围
 
 先按[运行说明](runtime_operations.md)检查环境、启动项目浏览器并完成必要登录，再从Skill根目录执行。代理/网络预检没有加入本功能。
