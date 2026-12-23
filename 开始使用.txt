@@ -9,7 +9,7 @@
 
 脚本报错、超时、暂停或返回待办后，请你继续按ecommerce-workflow-skill/docs/ai_recovery.md自行检查日志、页面和文件，选择其它方法、工具或定点补跑；不要因脚本没写自动恢复分支就让我处理。确实无法解决或需要我本人登录、验证、权限及缺少必需输入时，再说明具体需要我做什么。保留成功结果，不重复触发仍在进行的导出，不降低最终验收。
 
-3. 按AI指引在项目浏览器安装卖家精灵插件，分别核验插件、网页登录及Amazon站点/邮编。
+3. 按AI指引在项目专用浏览器安装卖家精灵插件，分别核验插件、网页登录及Amazon站点/邮编。所有业务操作都必须先通过[项目专用浏览器强制规则](ecommerce-workflow-skill/docs/project_browser.md)：读取`.workflow-state/sellersprite/browser-config.json`，核验`profile_dir`、实际CDP端口和端口进程的`--user-data-dir`归属。普通Chrome/Edge、Computer Use普通标签页、猜测端口都禁止使用；项目浏览器关闭后必须重新运行项目内的`ecommerce-workflow-skill/scripts/open_sellersprite_login_browser.ps1`。
 4. 填写AI交付的模板副本，默认在桌面“亚马逊产品调研模板/产品调研-待填写.xlsx”。也可先双击根目录“领取填写模板.cmd”自行领取，不需要Python或Node。重复领取不会覆盖已有内容；替换市场调研A3和竞品分析A1的示例ASIN，并填入自己的商品源。母版已随仓库提供，不必向作者另索模板。
 
 推荐Windows、Python3.12、Node22/24、Chrome、WPS。需要AI有本地命令和浏览器操作能力，差评分析需要实际子智能体能力。此包由AI串联各阶段，不是双击一键全跑。

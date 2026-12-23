@@ -159,23 +159,30 @@ def refresh_summary(input_path, output, data_dir):
 
 
 def insert_local_charts(worksheet, chart_dir):
-    """按品牌和上架时间所在行的合并图框等比例放置，保留原行高和图片像素。"""
-    for label, logical_row in (("品牌分析", 10), ("上架时间分析", 11)):
+    """按页面标题动态定位九个图框，避免旧模板行号导致图片错位。"""
+    chart_groups = (
+        ("品牌分析", (("B", "B10"), ("D", "D10"), ("F", "F10"))),
+        ("上架时间分析", (("B", "B11"), ("D", "D11"), ("F", "F11"))),
+        ("Review数量分析", (("B", "B12"),)),
+        ("Rating分析", (("B", "B13"),)),
+        ("价格分析", (("B", "B14"),)),
+    )
+    for label, chart_cells in chart_groups:
         cells = [cell for row in worksheet for cell in row if str(cell.value or "").strip() == label]
         if len(cells) != 1:
             raise ValueError(f"图表标签不唯一：{label}")
         row = cells[0].row
-        targets = {1, 3, 5}
+        targets = {column_index_from_string(column) - 1 for column, _ in chart_cells}
         worksheet._images = [img for img in worksheet._images
                              if not (hasattr(img.anchor, "_from") and img.anchor._from.row == row - 1
                                      and img.anchor._from.col in targets)]
-        for col in ("B", "D", "F"):
+        for col, filename in chart_cells:
             anchor = f"{col}{row}"
             areas = [area for area in worksheet.merged_cells.ranges if area.start_cell.coordinate == anchor]
             if len(areas) != 1:
                 raise ValueError(f"缺少图表合并区域：{anchor}")
             width, height = region_pixels(worksheet, areas[0])
-            image = Image(chart_dir / f"{col}{logical_row}_hires.png")
+            image = Image(chart_dir / f"{filename}_hires.png")
             scale = min((width - 8) / image.width, (height - 8) / image.height)
             image.width, image.height = image.width * scale, image.height * scale
             worksheet.add_image(image, anchor)

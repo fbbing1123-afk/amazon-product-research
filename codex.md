@@ -2,6 +2,8 @@
 
 本项目统一执行当前最新版，入口为 [SKILL.md](ecommerce-workflow-skill/SKILL.md)，阶段顺序为 [当前工作流](ecommerce-workflow-skill/docs/new_workflow_trial.md)，完整交付要求集中在 [验收规范](ecommerce-workflow-skill/docs/delivery_checks.md)。本文件及Skill不要求新旧版本选择；历史实现仅保留在Git记录和必要底层依赖中。
 
+所有 Amazon、卖家精灵、评论下载、关键词反查、类目截图、市场报告和详情页补采必须使用[项目专用浏览器强制规则](ecommerce-workflow-skill/docs/project_browser.md)。严禁使用普通 Chrome/Edge、Computer Use 新建的普通标签页、当前用户浏览器窗口或猜测端口替代。业务操作前必须读取 `.workflow-state/sellersprite/browser-config.json`，核验 `profile_dir`、`browser_path`、实际 `port`、`cdp_url`，并确认端口进程的 `--user-data-dir` 与 `profile_dir` 一致；任一项失败都要先运行 `ecommerce-workflow-skill/scripts/open_sellersprite_login_browser.ps1` 复用或启动正确配置，核验通过后才能继续。
+
 脚本失败或暂停后，当前Codex继续按[AI自主恢复](ecommerce-workflow-skill/docs/ai_recovery.md)读取日志、检查页面和文件、选择其它有效方法、定点重试或修复，再接回流程；脚本无自动重试分支不代表必须求助用户。waiting_ai/返回2继续执行，返回1先诊断；--retry、恢复recipe和accept由Codex按证据自行决定。不让用户替AI处理普通控件、刷新或查文件；实在无法解决、真实需要本人登录/验证/权限或缺必需输入时才说明具体请求。
 
 完整运行先使用[统一调度](ecommerce-workflow-skill/docs/research_orchestration.md) `scripts/run_research.py start`。按返回的next-task继续AI任务并用run/accept回传产物，不能把waiting_ai或返回2当完成。单模块入口保留；已完成成果导入验收，不重跑成功业务。完整final强制检查每款评价及全部评论来源，需要本批全部analyses文件；旧allow-evaluation参数不能绕过。源表、原评论及检查点指纹变化会拒绝续跑。
@@ -11,7 +13,7 @@
 - 只运行本次请求范围，原工作簿不覆盖，检查点定点续跑。空模板的市场调研A3输入关键词反查ASIN，竞品分析A1输入对比ASIN；程序生成详情链接，继续已有报告时核对标题和链接一致。
 - 浏览器启动器自动选择空闲端口或复用同配置现有实例，连接信息保存在本机browser-config.json；后续Python、Node及AI临时脚本统一使用实际地址，不硬传9223，不关闭占用程序。
 - 按[标签管理](ecommerce-workflow-skill/docs/browser_tab_management.md)登记本次新建页，正式模块和AI临时补采都在成果保存校验后及时关闭。复用的原有页、失败/登录/验证和未完成下载页保留，不按域名扫掉历史页；只断开CDP不算完成清理。
-- 使用卖家精灵插件和Playwright项目浏览器；本地生成集合链接，按源ASIN保序去重，不按销量筛选、不截断200条；站点冲突停止。
+- 使用卖家精灵插件和Playwright项目浏览器；项目浏览器关闭后必须重新运行启动脚本，不能直接打开普通 Chrome。所有浏览器业务操作都要通过上述专用浏览器门禁。本地生成集合链接，按源ASIN保序去重，不按销量筛选、不截断200条；站点冲突停止。
 - 普通界面失败先自动诊断恢复，不把第一次失败交给用户。[关键词恢复](ecommerce-workflow-skill/docs/keyword_recovery.md)先刷新原页重查一次，仍失败继续下一词；连续3词失败才暂停，成功清零。保存逐词状态和成功图片，中间允许绑定本批指纹的已记录缺项继续，完整验收仍严格；没有图片不能算成功。其它普通问题用已有入口定点恢复，实在无法恢复再说明具体原因。
 - 插件掉线先调用[共享登录恢复](ecommerce-workflow-skill/docs/sellersprite_plugin_login.md)，在原页切换账号登录，只提交浏览器自动填好的凭据一次。已获用户授权，无需再次询问；不读取回传或记录凭据。恢复后核验原目标及邮编；验证码、密码错误、未填充或超时才请用户处理。已有导出只等原下载，不重复点击。
 - 市场调研含12项指标、六张本地图和三张报告图，不创建独立市场分析页。类目只展示数量占比前10个，其余不截图，源表不裁剪、占比分母保持。AI按本批证据自动填写整体、品牌、上架时间、Review、Rating、价格及底部总结七处结论，不留空；源表和报告样本分开，缺证据写明原因；重点数字、判断和建议局部标红，保持原字体字号和布局。关键词用最新周竞价并记录实际周日期；类目月销量与数量占比真实换行。

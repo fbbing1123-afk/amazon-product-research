@@ -46,6 +46,12 @@ def normalize_text(value: Any) -> str:
     return str(value or "").strip()
 
 
+def validate_chinese_selling_points(points: list[str], asin: str) -> None:
+    """拒绝把未整理的英文Listing原文直接写入最终竞品表。"""
+    if points and not any(re.search(r"[\u4e00-\u9fff]", point) for point in points):
+        raise ValueError(f"{asin}的产品卖点必须逐条整理为中文，不能直接粘贴英文Listing原文")
+
+
 def find_sheet(workbook, suffix: str):
     return next(
         (worksheet for worksheet in workbook.worksheets if worksheet.title.strip().endswith(suffix) and (suffix != "数据源" or not any(word in worksheet.title for word in ("评价", "评论")))),
@@ -61,19 +67,28 @@ def find_label_row(worksheet, label: str) -> int:
 
 
 def competitor_asins(worksheet, *, allow_empty=False) -> list[str]:
+    """只从标题行和详情页链接提取ASIN，避免品牌名被误判为ASIN。"""
     found: list[str] = []
     seen: set[str] = set()
+    candidates = []
+    if worksheet.max_row >= 1:
+        candidates.append(worksheet.cell(1, 1).value)
+    # 详情页链接是可靠的ASIN来源；其它单元格只接受完整的ASIN文本。
     for row in worksheet.iter_rows(min_row=1, max_row=min(5, worksheet.max_row)):
         for cell in row:
-            values = [cell.value]
             if cell.hyperlink and cell.hyperlink.target:
-                values.append(cell.hyperlink.target)
-            for value in values:
-                for match in ASIN_PATTERN.finditer(normalize_text(value).upper()):
-                    asin = match.group(1)
-                    if asin not in seen:
-                        seen.add(asin)
-                        found.append(asin)
+                link = normalize_text(cell.hyperlink.target)
+                if re.search(r"/(?:dp|product-reviews)/[A-Z0-9]{10}(?:[/?#]|$)", link, re.I):
+                    candidates.append(link)
+            value = normalize_text(cell.value).upper()
+            if re.fullmatch(r"B[A-Z0-9]{9}", value) or "/" in value:
+                candidates.append(value)
+    for value in candidates:
+        for match in ASIN_PATTERN.finditer(normalize_text(value).upper()):
+            asin = match.group(1)
+            if asin not in seen:
+                seen.add(asin)
+                found.append(asin)
     if not found and not allow_empty:
         raise ValueError("竞品分析页顶部没有找到竞品 ASIN。")
     return found
@@ -472,6 +487,7 @@ def populate(
             competitor.cell(rating_row, column, rating_summary(record))
 
             points = [normalize_text(item) for item in product.get("selling_points", []) if normalize_text(item)]
+            validate_chinese_selling_points(points, asin)
             competitor.cell(
                 selling_points_row,
                 column,

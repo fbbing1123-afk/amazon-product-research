@@ -14,6 +14,8 @@
 
 当前源码新增统一调度、断点续跑和评价/评论来源强制验收，包含类目前10及市场分析自动填写。桌面已分发的20261127-test1包保持原快照，不会自动更新；本次未重新打包。无需选择新旧流程。先阅读 [开始使用.txt](开始使用.txt) 和 [使用指南](ecommerce-workflow-skill/docs/使用指南.md)。
 
+所有 Amazon、卖家精灵、评论下载、关键词反查、类目截图和详情页补采，必须使用[项目专用浏览器](ecommerce-workflow-skill/docs/project_browser.md)。禁止使用普通 Chrome/Edge、Computer Use 新建的普通标签页或猜测端口替代；启动前必须核验 `profile_dir`、`browser_path`、实际 `port`、CDP 地址及端口进程的 `--user-data-dir` 归属。核验失败时先运行项目内 `ecommerce-workflow-skill/scripts/open_sellersprite_login_browser.ps1` 复用或启动正确配置，未核验通过不得继续业务操作。
+
 卖家精灵插件掉线时，评论下载、竞品取数及类目截图会尝试使用浏览器已保存并自动填好的账号密码重新登录，恢复后继续原阶段。验证码、密码错误或恢复超时会保留进度并提示处理，详见[插件自动登录](ecommerce-workflow-skill/docs/sellersprite_plugin_login.md)。
 
 任务页面按[标签管理](ecommerce-workflow-skill/docs/browser_tab_management.md)收尾：本次新建的关键词、商品、截图及报告页在成果保存校验后及时关闭，AI临时补采也遵守；用户原有页和未完成任务页保留。

@@ -4,6 +4,12 @@
 
 ## 初始化
 
+### 项目专用浏览器硬性门禁
+
+所有 Amazon、卖家精灵、评论、关键词、类目截图和详情页补采只能在[项目专用浏览器](project_browser.md)中执行。运行前必须读取 `.workflow-state/sellersprite/browser-config.json`，同时核对 `profile_dir`、`browser_path`、实际 `port`、`cdp_url`，并检查监听端口进程命令行中的 `--user-data-dir` 与 `profile_dir` 完全一致。普通 Chrome/Edge、Computer Use 普通标签页、未知或猜测的 CDP 端口均不得使用。
+
+若任一核验失败，先停止浏览器业务操作，再运行 `scripts/open_sellersprite_login_browser.ps1 -Site <站点>` 复用或启动正确配置；重新核验通过后才能续跑。项目浏览器关闭后也必须执行该脚本，不能直接重开普通浏览器。端口只响应、URL正确或普通浏览器已登录都不算通过。
+
 首次未提供工作簿时，先领取模板并将 `template_path` 以可点击链接交给用户，说明市场调研A3、竞品分析A1和数据源的填写内容。该步骤仅依赖Windows自带PowerShell，不等Python或Node就绪；重复运行不覆盖已有副本。已给填好的Excel时直接沿用，不要求重填。详见[模板填写说明](模板填写说明.md)。
 
 ```powershell
