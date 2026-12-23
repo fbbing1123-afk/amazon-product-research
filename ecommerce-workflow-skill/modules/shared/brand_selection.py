@@ -15,7 +15,6 @@ PLACEHOLDER_BRANDS = {
     "na",
     "none",
     "null",
-    "generic",
     "其他",
     "其它",
     "未知",
