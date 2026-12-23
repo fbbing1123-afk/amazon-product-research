@@ -59,7 +59,8 @@ class AsinWorkflowTests(unittest.TestCase):
             result = read_json(self.batch / 'lists.json')
             self.assertEqual(result['market_asins'], self.asins)
             self.assertEqual(result['keyword_asins'], self.asins[:10])
-            self.assertEqual(result['competitor_asins'], [self.primary, late, *self.asins[1:6]])
+            # 竞品分析页按月销量降序排列，主 ASIN 不再固定放第一位之外的特殊位置。
+            self.assertEqual(result['competitor_asins'], [self.primary, *self.asins[1:6], late])
             self.assertFalse((self.batch / 'prepared.xlsx').exists())
             find.assert_not_called()
             drive.assert_not_called()

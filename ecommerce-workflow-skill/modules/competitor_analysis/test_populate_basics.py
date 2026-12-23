@@ -25,10 +25,23 @@ from competitor_analysis.populate_basics import (
     ensure_comparison_rows,
     comparison_display_value,
     fill_basic_fact_rows,
+    normalize_selling_points,
+    validate_chinese_selling_points,
 )
 
 
 class PopulateCompetitorBasicsTests(unittest.TestCase):
+    def test_selling_points_must_be_chinese_one_by_one(self):
+        self.assertEqual(
+            normalize_selling_points("中文卖点\nEnglish raw listing"),
+            ["中文卖点", "English raw listing"],
+        )
+        with self.assertRaisesRegex(ValueError, "第2条"):
+            validate_chinese_selling_points(["中文卖点", "English raw listing"], "B000000001")
+
+    def test_empty_selling_points_are_allowed_for_missing_source_evidence(self):
+        validate_chinese_selling_points([], "B000000001")
+
     def test_chinese_count_before_english_material_is_highlighted(self):
         value = comparison_rich_text('3个PET框，20W功率，型号20Widget')
         red = [run.text for run in value if isinstance(run, TextBlock)]
@@ -237,7 +250,7 @@ class PopulateCompetitorBasicsTests(unittest.TestCase):
                 datasource.add_image(ExcelImage(image_file), f"A{index}")
 
             product_payload = {
-                "selling_points": ["200Wh 电池", "最长 10 小时续航", "USB-C 100W"],
+                "selling_points": ["200Wh 电池", "最长 10 小时续航", "USB-C接口100W功率"],
                 "comparisons": [],
             }
             content_path.write_text(

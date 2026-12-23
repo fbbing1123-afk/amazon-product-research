@@ -11,6 +11,7 @@ from openpyxl.drawing.image import Image as ExcelImage
 from PIL import Image
 
 from select_keyword_asins import review_pages, rank_candidates, read_candidates, select_asins, write_template
+from shared.brand_selection import select_top_brand_asins, sort_asins_by_monthly_sales
 
 
 STYLE = {"整体造型": 3, "结构": 1, "布局": 0.5, "安装方式": 0.5,
@@ -127,6 +128,26 @@ class SelectionTests(unittest.TestCase):
             select_asins(self.rows, "B099999998", {}, weights=STYLE, weight_reason="按装饰需求选择")
         with self.assertRaises(ValueError):
             self.select({}, count=10)
+
+    def test_brand_representatives_and_sales_order(self):
+        rows = [
+            {"asin": "B000000005", "品牌": "品牌C", "月销量": 30, "row": 2},
+            {"asin": "B000000001", "品牌": "品牌A", "月销量": 100, "row": 3},
+            {"asin": "B000000002", "品牌": "品牌A", "月销量": 60, "row": 3},
+            {"asin": "B000000003", "品牌": "品牌B", "月销量": 90, "row": 4},
+            {"asin": "B000000004", "品牌": "品牌B", "月销量": 80, "row": 5},
+            {"asin": "B000000005", "品牌": "品牌C", "月销量": 30, "row": 6},
+            {"asin": "B000000006", "品牌": "Generic", "月销量": 999, "row": 7},
+        ]
+        selected = select_top_brand_asins(rows)
+        self.assertEqual(selected["asins"], ["B000000001", "B000000003", "B000000005"])
+        self.assertEqual(selected["labels"]["B000000001"], "品牌A（数量占比第一/月销量占比第二）")
+        self.assertEqual(selected["brands"]["品牌C"]["count"], 1)
+        ordered = sort_asins_by_monthly_sales(
+            ["B000000005", "B000000001", "B000000003"],
+            {row["asin"]: row for row in rows},
+        )
+        self.assertEqual(ordered, ["B000000001", "B000000003", "B000000005"])
 
     def test_template_roundtrip(self):
         template = Path(__file__).resolve().parents[1] / "assets" / "产品调研模板.xlsx"

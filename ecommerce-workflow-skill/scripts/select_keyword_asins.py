@@ -16,6 +16,7 @@ from openpyxl import load_workbook
 from PIL import Image, ImageDraw, ImageOps
 
 from append_main_product import set_cell, worksheet
+from shared.brand_selection import select_top_brand_asins, sort_asins_by_monthly_sales
 from shared.source_images import scan_source_images
 from keyword_backfill.seller_sprite_keyword_tool import inspect_template, unique_asins
 
@@ -66,6 +67,7 @@ def read_candidates(path: Path) -> list[dict]:
             result.append({
                 "row": number, "asin": asin, "price": row.get("价格"),
                 "sales": monthly_sales(row.get("月销量")), "name": row.get("核心产品名"),
+                "brand": row.get("品牌"),
                 "features": row.get("关键特征概括"), "tags": row.get("标签"),
             })
             if spec_fields:
@@ -201,8 +203,17 @@ def select_asins(rows, main, matches, count=9, *, weights, weight_reason=None):
             "match_percent": float(total * 10) if total is not None else None,
             "points": points.get(asin), "reason": reason,
         })
+    brand_selection = select_top_brand_asins(rows)
+    competitor_candidates = list(dict.fromkeys([
+        primary["asin"],
+        *ranked[:6],
+        *brand_selection["asins"],
+    ]))
+    product_sales = {row["asin"]: {"月销量": row.get("sales")} for row in rows}
+    competitor_asins = sort_asins_by_monthly_sales(competitor_candidates, product_sales)
     return {"main": primary["asin"], "keyword_asins": selected, "shortfall": count + 1 - len(selected),
-            "competitor_asins": [primary["asin"], *ranked[:6]],
+            "competitor_asins": competitor_asins,
+            "brand_selection": brand_selection,
             "weights": weights, "dimension_weights": dimension_weights, "weight_reason": weight_reason,
             "first_round_score": FIRST_ROUND_SCORE, "fallback_asins": fallback, "decisions": decisions}
 

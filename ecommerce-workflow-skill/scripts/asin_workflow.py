@@ -7,6 +7,7 @@ from select_keyword_asins import (DIMENSIONS, REVIEW_GUIDANCE, read_candidates, 
                                   review_pages, select_asins)
 from research_inputs import read_table, combine, write_candidates, write_report
 from shared.asin_collection_links import build_collection_url, normalize_asins
+from shared.brand_selection import sort_asins_by_monthly_sales
 from shared.marketplaces import get_marketplace
 from shared.product_identity import site_from_product_url
 from shared.source_images import download_image, picture_bytes
@@ -172,6 +173,11 @@ def prepare(args):
         selected['excluded'] = exclusions
     keywords = (state['keywords'] or selected.get('keyword_asins', [])) if needs_kw else []
     competitors = (state['competitors'] or selected.get('competitor_asins', [])) if needs_comp else []
+    # 竞品分析页按月销量从高到低排列，主 ASIN 不再固定占第一列。
+    if competitors:
+        competitors = sort_asins_by_monthly_sales(competitors, products)
+        if selected:
+            selected['competitor_asins'] = competitors
     state.update(keyword_asins=keywords, competitor_asins=competitors)
     write_json(directory / 'lists.json', dict(market_asins=market, keyword_asins=keywords,
                competitor_asins=competitors, scoring=selected, skipped=skipped,

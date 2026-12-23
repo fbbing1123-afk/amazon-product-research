@@ -24,7 +24,8 @@ from shared.quality_gates import validate_competitor_basics  # noqa: E402
 from shared.worksheet_rows import insert_rows_preserving_merges
 from competitor_analysis.collect_basic_facts import normalize_value
 from competitor_analysis.collect_product_images import validate_asset
-from competitor_analysis.brand import fill_brand_row
+from competitor_analysis.brand import fill_brand_row, resolve_brand
+from shared.brand_selection import select_top_brand_asins
 
 
 ASIN_PATTERN = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{10})(?![A-Z0-9])", re.I)
@@ -48,8 +49,24 @@ def normalize_text(value: Any) -> str:
 
 def validate_chinese_selling_points(points: list[str], asin: str) -> None:
     """拒绝把未整理的英文Listing原文直接写入最终竞品表。"""
-    if points and not any(re.search(r"[\u4e00-\u9fff]", point) for point in points):
-        raise ValueError(f"{asin}的产品卖点必须逐条整理为中文，不能直接粘贴英文Listing原文")
+    invalid = [index for index, point in enumerate(points, 1)
+               if not re.search(r"[\u4e00-\u9fff]", point)]
+    if invalid:
+        numbers = "、".join(str(index) for index in invalid)
+        raise ValueError(f"{asin}的产品卖点必须逐条整理为中文，第{numbers}条不能直接粘贴英文Listing原文")
+
+
+def normalize_selling_points(value: Any) -> list[str]:
+    """把列表或换行文本统一成待写入 Excel 的中文卖点条目。"""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        items = value.splitlines()
+    elif isinstance(value, (list, tuple)):
+        items = value
+    else:
+        items = [value]
+    return [normalize_text(item) for item in items if normalize_text(item)]
 
 
 def find_sheet(workbook, suffix: str):
@@ -124,6 +141,42 @@ def source_records(worksheet, asins: list[str], fallback_products=None) -> dict[
             raise ValueError(f'{asin}网页评分/评论数值无效')
         records[asin] = {'ASIN':asin, '商品详情页链接':asset['page_url'], '评分':rating, '评分数':review_count}
     return records
+
+
+def brand_rank_labels(worksheet, asins: list[str], fallback_products=None) -> dict[str, str]:
+    """从完整数据源计算品牌排名，只返回本次竞品列中需要显示标签的 ASIN。"""
+    headers = {
+        normalize_text(cell.value): cell.column
+        for cell in worksheet[1]
+        if normalize_text(cell.value)
+    }
+    asin_column = headers.get("ASIN")
+    if not asin_column:
+        return {}
+    target_asins = set(asins)
+    rows = []
+    for number, values in enumerate(worksheet.iter_rows(min_row=2, values_only=True), 2):
+        asin = normalize_text(values[asin_column - 1] if asin_column - 1 < len(values) else "").upper()
+        if not asin:
+            continue
+        row = {
+            "asin": asin,
+            "brand": values[headers["品牌"] - 1] if "品牌" in headers and headers["品牌"] - 1 < len(values) else None,
+            "sales": values[headers["月销量"] - 1] if "月销量" in headers and headers["月销量"] - 1 < len(values) else None,
+            "row": number,
+        }
+        rows.append(row)
+    result = select_top_brand_asins(rows)
+    labels = {asin: label for asin, label in result["labels"].items() if asin in target_asins}
+    # 数据源缺少品牌但网页补查拿到了品牌时，只补入本次商品，不改变其它商品的排名基础。
+    for asin in asins:
+        if asin in labels:
+            continue
+        fallback = (fallback_products or {}).get(asin, {})
+        brand = resolve_brand({}, fallback.get("brand") or fallback.get("basic_facts", {}).get("brand"))
+        if brand != "页面未明确品牌" and asin in result["asins"]:
+            labels[asin] = f"{brand}（品牌代表款）"
+    return labels
 
 
 def rating_summary(record):
@@ -440,6 +493,7 @@ def populate(
             raise ValueError(f"对比维度要求 1 到 {MAX_COMPARISON_DIMENSIONS} 个。")
 
         records = source_records(datasource, asins, products)
+        brand_labels = brand_rank_labels(datasource, asins, products)
         main_images = source_main_images(datasource, asins)
         # 新版优先采用对应商品页的高清原图，旧内容仍可复用数据源图片。
         for asin in asins:
@@ -473,6 +527,13 @@ def populate(
             product = products[asin]
             fill_basic_fact_rows(competitor, column, record, product.get("basic_facts"))
             fill_brand_row(competitor,column,record,product.get('brand') or product.get('basic_facts',{}).get('brand'))
+            if asin in brand_labels:
+                brand_cells = [
+                    cell for row in competitor.iter_rows(min_col=1, max_col=2)
+                    for cell in row if normalize_text(cell.value) == '品牌'
+                ]
+                if len(brand_cells) == 1:
+                    competitor.cell(brand_cells[0].row, column).value = brand_labels[asin]
             from shared.asin_collection_links import SITES
             link = normalize_text(record.get("商品详情页链接")) or f"https://www.{SITES[selected_site]['domain']}/dp/{asin}"
             link_cell = competitor.cell(link_row, column, link)
@@ -486,7 +547,7 @@ def populate(
 
             competitor.cell(rating_row, column, rating_summary(record))
 
-            points = [normalize_text(item) for item in product.get("selling_points", []) if normalize_text(item)]
+            points = normalize_selling_points(product.get("selling_points"))
             validate_chinese_selling_points(points, asin)
             competitor.cell(
                 selling_points_row,
