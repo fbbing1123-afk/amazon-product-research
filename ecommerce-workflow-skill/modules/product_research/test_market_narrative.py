@@ -208,6 +208,15 @@ class MarketNarrativeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     fill_narrative(source, self.root / 'invalid-highlight.xlsx', packet, analysis)
 
+    def test_source_attribution_is_not_written_into_conclusion(self):
+        source = self.fixture()
+        packet = self.packet(source)
+        analysis = self.analysis(packet)
+        analysis['sections']['review']['text'] = '卖家精灵报告样本为153个商品。'
+        analysis['sections']['review']['highlights'] = ['153个商品']
+        with self.assertRaisesRegex(ValueError, '不能写报告或数据来源名称'):
+            fill_narrative(source, self.root / 'source-attribution.xlsx', packet, analysis)
+
 
 if __name__ == '__main__':
     unittest.main()

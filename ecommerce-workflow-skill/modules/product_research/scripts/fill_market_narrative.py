@@ -36,6 +36,13 @@ SECTIONS = {
     'summary': ('市场总结', 'source.overall'),
 }
 
+# 结论正文只写数据表现和判断；来源名称保留在 evidence 字段，不回填到 Excel。
+SOURCE_ATTRIBUTION_PATTERN = re.compile(
+    r'卖家精灵|本报告|报告样本|报告图表?|报告显示|截图显示|来自(?:于)?(?:卖家精灵|报告)|'
+    r'依据(?:于)?(?:卖家精灵|报告)|根据(?:本批)?报告',
+    re.IGNORECASE,
+)
+
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode('utf-8')).hexdigest()
@@ -198,7 +205,7 @@ def prepare_evidence(workbook, *, as_of, report_manifest=None):
             sources['report.' + key] = {'status': 'unavailable', 'reason': '未取得本批有效图表及实际样本数'}
     packet = {'schema_version': 1, 'workbook_sha256': file_sha(workbook), 'sheet': sheet.title,
               'as_of': as_of, 'layout': layout, 'sources': sources,
-              'instructions': '由AI逐项阅读本批证据后写七项结论；源表和网页报告样本分开。不得用源表统计冒充报告图数据，不作销量因果或利润保证。缺证据明确写无法判断，不能留空。'
+              'instructions': '由AI逐项阅读本批证据后写七项结论；源表和网页报告样本分开。不得用源表统计冒充报告图数据，不作销量因果或利润保证。结论正文只写数据表现、市场判断和选品建议，不写卖家精灵、报告样本、报告图表、截图或其它来源名称；来源只放在evidence字段。缺证据明确写数据暂缺、无法判断，不能留空。'
                               '站点识别、模板默认美国站表头与正常币种适配属于内部处理，正文直接使用正确币种，不写模板旧标签或是否换汇等处理说明；只在未解决的真实币种冲突影响判断时说明影响。'}
     packet['packet_digest'] = digest(packet)
     return packet
@@ -277,6 +284,8 @@ def validate_analysis(packet, analysis):
         refs = section.get('evidence', [])
         if not isinstance(text, str) or not text.strip() or re.search(r'待填写|待分析|TODO|占位文字', text, re.I):
             raise ValueError(f'{key}缺少实际分析正文')
+        if SOURCE_ATTRIBUTION_PATTERN.search(text):
+            raise ValueError(f'{key}结论不能写报告或数据来源名称，应直接写数据表现和判断')
         highlight_segments(text.strip(), section.get('highlights'))
         if not isinstance(refs, list) or primary not in refs or any(ref not in packet['sources'] for ref in refs):
             raise ValueError(f'{key}缺少可追溯的本批来源')
