@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import posixpath
+import re
 import tempfile
 from pathlib import Path
 from xml.dom import minidom
@@ -24,6 +25,7 @@ CELL_REL = 'http://www.wps.cn/officeDocument/2020/cellImage'
 CELL_TYPE = 'application/vnd.wps-officedocument.cellimage+xml'
 CELL_PART = 'xl/cellimages.xml'
 CELL_RELS = 'xl/_rels/cellimages.xml.rels'
+DISPIMG_PATTERN = re.compile(r'DISPIMG\(\s*"([^"]+)"', re.IGNORECASE)
 
 
 def _all(node, namespace, name):
@@ -82,7 +84,9 @@ def _cell(sheet, row, column):
         later = next((n for n in cells if range_boundaries(n.getAttribute('r'))[0] > column),None)
         if later is not None:
             target.insertBefore(cell,later)
-    if _children(cell,MAIN,'f') or any(_text(n) for name in ('v','is') for n in _children(cell,MAIN,name)):
+    formulas = _children(cell,MAIN,'f')
+    has_dispimg = any(DISPIMG_PATTERN.search(_text(node)) for node in formulas)
+    if (formulas and not has_dispimg) or any(_text(n) for name in ('v','is') for n in _children(cell,MAIN,name)):
         raise ValueError(f'图片目标单元格{address}已有内容，停止以免覆盖')
     return cell,address,row,column
 
@@ -122,6 +126,19 @@ def embed_final_images(source: Path, output: Path) -> dict:
                      minidom.parseString(f'<Relationships xmlns="{REL}"/>'))
         cell_rels.documentElement.setAttribute('xmlns',REL)
         relation_ids = {n.getAttribute('Id') for n in _all(cell_rels,REL,'Relationship')}
+        # 建立已有 DISPIMG 编号到媒体文件的映射，支持在已有嵌入图片上替换最新浮动图。
+        existing_image_media = {}
+        for item in _all(cell_doc,ETC,'cellImage'):
+            names_in_item = _all(item,XDR,'cNvPr')
+            blips_in_item = _all(item,ART,'blip')
+            if not names_in_item or not blips_in_item:
+                continue
+            image_id = names_in_item[0].getAttribute('name')
+            relation_id = blips_in_item[0].getAttributeNS(OFFICE,'embed')
+            relation = next((node for node in _all(cell_rels,REL,'Relationship')
+                             if node.getAttribute('Id') == relation_id),None)
+            if image_id and relation is not None:
+                existing_image_media[image_id] = _resolve('xl/cellimages.xml',relation.getAttribute('Target'))
         counter,relation_number = 1,1
         book = minidom.parseString(archive.read('xl/workbook.xml'))
         book_rels = minidom.parseString(archive.read('xl/_rels/workbook.xml.rels'))
@@ -167,27 +184,43 @@ def embed_final_images(source: Path, output: Path) -> dict:
                     payload = archive.read(media)
                     with Image.open(io.BytesIO(payload)) as image:
                         pixels = image.size
-                    image_id = f'ID_CODEX_FINAL_{counter:04d}'
-                    while image_id in image_ids:
-                        counter += 1
-                        image_id = f'ID_CODEX_FINAL_{counter:04d}'
-                    image_ids.add(image_id)
-                    counter += 1
-                    while f'rId{relation_number}' in relation_ids:
-                        relation_number += 1
-                    rid = f'rId{relation_number}'
-                    relation_ids.add(rid)
-                    _add(cell_rels.documentElement,REL,'Relationship',{
-                        'Id':rid,'Type':OFFICE+'/image','Target':posixpath.relpath(media,'xl')})
-                    _append_image(cell_root,image_id,rid,picture_id,pixels)
-                    picture_id += 1
-                    for name in ('is','v','f'):
-                        for node in _children(cell,MAIN,name):
+                    formula_text = ''.join(_text(node) for node in _children(cell,MAIN,'f'))
+                    existing_match = DISPIMG_PATTERN.search(formula_text)
+                    existing_id = existing_match.group(1) if existing_match else None
+                    if existing_id:
+                        # 已有单元格图片时只替换其媒体字节，避免新增重复 DISPIMG 资源。
+                        embedded_media = existing_image_media.get(existing_id)
+                        if embedded_media is None:
+                            raise ValueError(f'{title}!{address}的DISPIMG图片资源不存在，停止以免生成损坏文件')
+                        changes[embedded_media] = payload
+                        image_id = existing_id
+                        entry_media = embedded_media
+                        for node in _children(cell,MAIN,'v'):
                             cell.removeChild(node)
-                    if cell.hasAttribute('t'):
-                        cell.removeAttribute('t')
-                    _add(cell,MAIN,'f',text=f'_xlfn.DISPIMG("{image_id}",1)')
-                    _add(cell,MAIN,'v')
+                        _add(cell,MAIN,'v')
+                    else:
+                        image_id = f'ID_CODEX_FINAL_{counter:04d}'
+                        while image_id in image_ids:
+                            counter += 1
+                            image_id = f'ID_CODEX_FINAL_{counter:04d}'
+                        image_ids.add(image_id)
+                        counter += 1
+                        while f'rId{relation_number}' in relation_ids:
+                            relation_number += 1
+                        rid = f'rId{relation_number}'
+                        relation_ids.add(rid)
+                        _add(cell_rels.documentElement,REL,'Relationship',{
+                            'Id':rid,'Type':OFFICE+'/image','Target':posixpath.relpath(media,'xl')})
+                        _append_image(cell_root,image_id,rid,picture_id,pixels)
+                        picture_id += 1
+                        for name in ('is','v','f'):
+                            for node in _children(cell,MAIN,name):
+                                cell.removeChild(node)
+                        if cell.hasAttribute('t'):
+                            cell.removeAttribute('t')
+                        _add(cell,MAIN,'f',text=f'_xlfn.DISPIMG("{image_id}",1)')
+                        _add(cell,MAIN,'v')
+                        entry_media = media
                     # 只扩展实际数据范围，不写行高、列宽、合并或图片显示尺寸到单元格布局。
                     dimensions = _all(sheet,MAIN,'dimension')
                     if dimensions:
@@ -196,7 +229,7 @@ def embed_final_images(source: Path, output: Path) -> dict:
                         if bounds != (left,top,right,bottom):
                             dimensions[0].setAttribute('ref',f'{get_column_letter(bounds[0])}{bounds[1]}:{get_column_letter(bounds[2])}{bounds[3]}')
                     drawing.documentElement.removeChild(anchor)
-                    entries.append({'sheet':title,'cell':address,'image_id':image_id,'media':media,
+                    entries.append({'sheet':title,'cell':address,'image_id':image_id,'media':entry_media,
                                     'pixels':pixels,'sha256':hashlib.sha256(payload).hexdigest()})
                     count += 1
                     converted = True
