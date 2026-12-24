@@ -1,4 +1,4 @@
-# 当前新版阶段执行顺序
+# 当前阶段执行顺序
 
 本文件是当前唯一执行顺序。路径相对Skill根目录；先确认各入口的 `--help` 和输入结构，不能把示例数量当作本批工作量。完整运行使用[统一调度](research_orchestration.md)，脚本和当前AI按阶段任务衔接；原模块入口保留。waiting_ai、失败或阶段报告不等于完整交付，只有全部必需阶段和最终评价/来源验收通过才能标记completed。
 
@@ -12,7 +12,7 @@
 
 关键词使用现有 `scripts/run_workflow.py --steps keyword_research`，明确传站点和邮编；仅复用这一阶段，参数见[运行说明](runtime_operations.md)。按最新周竞价及旺季搜索量排序规则填表。
 
-类目布局依次使用 `modules/product_research/scripts/extract_source_records.py`、`fill_custom_template.py`，缺翻译时只处理展示类目的缺失JSON并用 `backfill_category_translations.py` 回填。按节点去重后，用全部有效类目商品算数量占比，只展示占比前10个；不足10个全展示，其余不展示、不截图，不加“其它”汇总行，不裁剪商品源。末级单元格绑定BSR，增行带动下方格式和锚点。各命令参数先读 `--help`，不能固定使用样例行号。旧报告需重新布局后再按新展示行截图，不能只限制截图10张却保留其它类目行。
+类目布局依次使用 `modules/product_research/scripts/extract_source_records.py`、`fill_custom_template.py`，缺翻译时只处理展示类目的缺失JSON并用 `backfill_category_translations.py` 回填。按节点去重后，用全部有效类目商品算数量占比，只展示占比前10个；不足10个全展示，其余不展示、不截图，不加“其它”汇总行，不裁剪商品源。末级单元格绑定BSR，增行带动下方格式和锚点。各命令参数先读 `--help`，不能固定使用样例行号。已有报告需重新布局后再按新展示行截图，不能只限制截图10张却保留其它类目行。
 
 ## 2. 提前打开竞品，导出期间截图与填数
 

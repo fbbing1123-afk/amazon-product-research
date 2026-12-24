@@ -12,7 +12,7 @@
 
 2026-12-03 已按 [R01—R06 改进清单](ecommerce-workflow-skill/docs/review_checklist.md)完成修订，保留 Codex + Playwright 架构。**现已完成一次本机美国站完整业务实测：测试中修复依赖探测中断及空白源指纹误判，再复用成功成果续跑通过。** 8关键词、6类目、5竞品及33条评论完成，88张图片嵌入并经WPS只读检查；详见[真实业务测试记录](ecommerce-workflow-skill/docs/business_trial_20261203.md)。此前182项回归中177项通过、5项条件跳过；本轮调度18项通过。单次实跑未覆盖全部异常分支或新电脑，不代表R01—R06所有故障场景均经真实网站验证。按用户要求，已将测试分支截至`74039c7`的全部10次提交及合并记录纳入`main`，并于2026-12-03推送GitHub主线；同事更新main即可取得实测修复，原测试分支不再作为推荐拉取入口。新增依赖psutil缺失时只在项目内补齐；旧固定测试包不会自动更新。
 
-当前源码新增统一调度、断点续跑和评价/评论来源强制验收，包含类目前10及市场分析自动填写。桌面已分发的20261127-test1包保持原快照，不会自动更新；本次未重新打包。无需选择新旧流程。先阅读 [开始使用.txt](开始使用.txt) 和 [使用指南](ecommerce-workflow-skill/docs/使用指南.md)。
+当前源码新增统一调度、断点续跑和评价/评论来源强制验收，包含类目前10及市场分析自动填写。桌面已分发的20261127-test1包保持原快照，不会自动更新；本次未重新打包。统一按当前流程执行。先阅读 [开始使用.txt](开始使用.txt) 和 [使用指南](ecommerce-workflow-skill/docs/使用指南.md)。
 
 所有 Amazon、卖家精灵、评论下载、关键词反查、类目截图和详情页补采，必须使用[项目专用浏览器](ecommerce-workflow-skill/docs/project_browser.md)。禁止使用普通 Chrome/Edge、Computer Use 新建的普通标签页或猜测端口替代；启动前必须核验 `profile_dir`、`browser_path`、实际 `port`、CDP 地址及端口进程的 `--user-data-dir` 归属。核验失败时先运行项目内 `ecommerce-workflow-skill/scripts/open_sellersprite_login_browser.ps1` 复用或启动正确配置，未核验通过不得继续业务操作。
 
@@ -46,8 +46,8 @@ Amazon已知确认页按[接入说明](ecommerce-workflow-skill/docs/amazon_chec
 
 ## 测试与版本
 
-固定20261127-test1包的改动、验证范围和同事测试步骤见[测试版说明](ecommerce-workflow-skill/docs/test_release_20261127.md)，本次新增功能见[统一调度说明](ecommerce-workflow-skill/docs/research_orchestration.md)及CHANGELOG，日常操作见使用指南。最终图片采用WPS单元格图片格式，请用WPS查看。12站支持指集合链接格式，当前新版完整业务主要验证美国站。新电脑需核验本机账号、插件及实际采集。
+固定20261127-test1包的改动、验证范围和同事测试步骤见[测试版说明](ecommerce-workflow-skill/docs/test_release_20261127.md)，本次新增功能见[统一调度说明](ecommerce-workflow-skill/docs/research_orchestration.md)及CHANGELOG，日常操作见使用指南。最终图片采用WPS单元格图片格式，请用WPS查看。12站支持指集合链接格式，当前完整业务主要验证美国站。新电脑需核验本机账号、插件及实际采集。
 
-新构建的同事测试包不带Git历史、账号状态、其它业务表、业务截图、旧评价缓存或依赖目录；包含用户明确指定的模板（当前带示例商品及图片）。历史固定ZIP保持原内容，不随仓库更新。包内 `PACKAGE-MANIFEST.json` 标明源提交及文件SHA256。
+新构建的同事测试包不带Git历史、账号状态、其它业务表、业务截图、评价缓存或依赖目录；包含用户明确指定的模板（当前带示例商品及图片）。历史固定ZIP保持原内容，不随仓库更新。包内 `PACKAGE-MANIFEST.json` 标明源提交及文件SHA256。
 
 2026-11-30按用户授权，将db63f57的统一调度与评价/评论来源强制验收合入main并同步GitHub，当前主线包含上述功能及完整历史。桌面20261127-test1测试包仍固定对应7787304，本次未重打，不包含这些新增功能。GitHub的“Code → Download ZIP”是当前主线源码快照，不含测试包生成器附加的PACKAGE-MANIFEST.json；独立测试包以包内清单为准。维护者打包方式见 [分发说明](ecommerce-workflow-skill/docs/distribution.md)。

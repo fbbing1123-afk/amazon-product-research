@@ -16,11 +16,8 @@ ROOT_FILES = {"README.md", "AGENTS.md", "codex.md", "开始使用.txt", "领取�
 SKILL = "ecommerce-workflow-skill/"
 TEMPLATE = SKILL + "assets/产品调研模板.xlsx"
 OMIT = {
-    SKILL + "docs/使用指南.docx": "旧版使用指引，当前只提供最新版说明",
-    SKILL + "modules/competitor_analysis/agent_prompt.md": "旧版竞品角色，不用于当前评论分析",
-    SKILL + "modules/market_analysis/判断依据说明.md": "独立市场分析页的历史说明",
-    SKILL + "resources/review_translations.json": "旧评价翻译缓存，不随测试包发送",
-    SKILL + "resources/pain_phrase_groups.json": "旧评价语义缓存，不随测试包发送",
+    SKILL + "resources/review_translations.json": "评价翻译缓存，不随测试包发送",
+    SKILL + "resources/pain_phrase_groups.json": "评价语义缓存，不随测试包发送",
 }
 REQUIRED = {
     "README.md", "开始使用.txt", "领取填写模板.cmd", "codex.md", TEMPLATE,

@@ -60,7 +60,7 @@ $env:PYTHONUTF8='1'
   --keyword-trends-use-existing-browser
 ```
 
-其余当前阶段使用 `new_workflow_trial.md` 的独立入口。不要去掉 `--steps keyword_research` 或往该命令加入旧市场、类目、评论步骤。复用手动关键词导出时先核对文件、关键词和站点，再使用该脚本对应导入参数。
+其余当前阶段使用 `new_workflow_trial.md` 的独立入口。不要去掉 `--steps keyword_research` 或往该命令加入市场、类目、评论步骤。复用手动关键词导出时先核对文件、关键词和站点，再使用该脚本对应导入参数。
 
 ## 监控与恢复
 

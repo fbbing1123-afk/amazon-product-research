@@ -41,7 +41,7 @@ python scripts/build_amazon_collection_link.py --workbook "当前报告.xlsx" --
 
 ## 接入工作流
 
-新版市场报告阶段先运行本入口，打开生成的Amazon集合链接，再用项目专用浏览器调用 `modules/product_research/scripts/chart-runtime/run_sellersprite_market_report.mjs`。该入口会点击插件“市场分析”、按需点击“加载”、等待报告生成、限定在 `#content-ext-main` 内点击可见的“立即查看”，并保存报告 URL、样本数和三张图。链接生成不再依赖卖家精灵网页UI。`preflight_browser.py` 登录态检查改用卖家精灵首页，不再跳转链接生成器；该检查服务于其它卖家精灵功能，单独生成链接无需运行浏览器前检。
+当前市场报告阶段先运行本入口，打开生成的Amazon集合链接，再用项目专用浏览器调用 `modules/product_research/scripts/chart-runtime/run_sellersprite_market_report.mjs`。该入口会点击插件“市场分析”、按需点击“加载”、等待报告生成、限定在 `#content-ext-main` 内点击可见的“立即查看”，并保存报告 URL、样本数和三张图。链接生成不再依赖卖家精灵网页UI。`preflight_browser.py` 登录态检查改用卖家精灵首页，不再跳转链接生成器；该检查服务于其它卖家精灵功能，单独生成链接无需运行浏览器前检。
 
 本模块支持上述12站的链接生成，不代表其它采集模块已经支持12站；原有站点能力保持各模块自己的范围。市场报告的点击、等待和三图取证已有脚本入口，但结论仍需由当前AI阅读本批证据后填写，不能把脚本取证称为整份报告已经完成。
 

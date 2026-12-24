@@ -1,6 +1,6 @@
 # 当前项目执行规范
 
-本项目统一执行当前最新版，入口为 [SKILL.md](ecommerce-workflow-skill/SKILL.md)，阶段顺序为 [当前工作流](ecommerce-workflow-skill/docs/new_workflow_trial.md)，完整交付要求集中在 [验收规范](ecommerce-workflow-skill/docs/delivery_checks.md)。本文件及Skill不要求新旧版本选择；历史实现仅保留在Git记录和必要底层依赖中。
+本项目统一执行当前流程，入口为 [SKILL.md](ecommerce-workflow-skill/SKILL.md)，阶段顺序为 [当前工作流](ecommerce-workflow-skill/docs/new_workflow_trial.md)，完整交付要求集中在 [验收规范](ecommerce-workflow-skill/docs/delivery_checks.md)。本文件及Skill统一执行当前流程；历史实现仅保留在Git记录和必要底层依赖中。
 
 所有 Amazon、卖家精灵、评论下载、关键词反查、类目截图、市场报告和详情页补采必须使用[项目专用浏览器强制规则](ecommerce-workflow-skill/docs/project_browser.md)。严禁使用普通 Chrome/Edge、Computer Use 新建的普通标签页、当前用户浏览器窗口或猜测端口替代。业务操作前必须读取 `.workflow-state/sellersprite/browser-config.json`，核验 `profile_dir`、`browser_path`、实际 `port`、`cdp_url`，并确认端口进程的 `--user-data-dir` 与 `profile_dir` 一致；任一项失败都要先运行 `ecommerce-workflow-skill/scripts/open_sellersprite_login_browser.ps1` 复用或启动正确配置，核验通过后才能继续。
 
@@ -24,6 +24,6 @@
 - 评价只基于本批VP/Vine样本：好评4–5星前30、差评1–3星前100，赞同数降序。一个全新上下文差评子智能体，按ASIN分组编号；每点15字内，主智能体核验证据。缺点仅显示原因和百分比，降序且每商品一个格。
 - 没有入选差评填 `/`；有入选差评但没有具体原因填 `无具体差评原因`；失败不能当无差评。总结为“总结：…”及“改进方式：”下编号建议。
 - 全部原评论合并为唯一评价数据源，左列区分目标ASIN，原字段保持，末尾仅三列分析；未入选留空，源表不写百分比。
-- 不执行旧差评缓存、旧评价后处理、差评透视、切片器或Sorftime；最终图片嵌入按当前规则执行。
+- 不执行差评缓存、评价后处理、差评透视、切片器或Sorftime；最终图片嵌入按当前规则执行。
 - 脚本退出不等于完成。按当前验收规范检查最终文件；任何缺失先定点修复，明确受阻项和实际验证范围。
 - 已授权本地维护及测试；没有本次明确授权不得推送GitHub。分发只建立独立源码包，不删除原机器配置、缓存或依赖。
