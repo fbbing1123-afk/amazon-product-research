@@ -23,14 +23,18 @@ def review_link_from_export_id(value):
     return f'https://www.{DOMAINS[match[1]]}/gp/customer-reviews/{match[2]}'
 
 
-def read_web_export(path, asin, *, validated_source=None):
+def read_web_export(path, asin, *, validated_source=None, user_import=None):
     from review_research.download_sellersprite_reviews import (
         asin_from_input, helpful_count, json_value, now_iso, text,
     )
     path = Path(path).resolve()
     asin = asin_from_input(asin)
     origin = None
-    if validated_source is not None:
+    if user_import is not None:
+        # 用户导入单独记录真实来源，不伪造网页下载凭证。
+        proof = user_import
+        origin = validated_source
+    elif validated_source is not None:
         # 分析副本仅允许追加三列，原字段逐行一致；不能借旧证明换一份材料。
         if validated_source.get('source') != SOURCE or validated_source.get('asin') != asin:
             raise ValueError('网页评论分析副本缺少有效原来源')
@@ -116,12 +120,13 @@ def read_web_export(path, asin, *, validated_source=None):
             'missing_body_rows':[r['source_row'] for r in reviews if r['body'] and not r['body_translated']]}
         translation['complete'] = translation['columns_present'] and not translation['missing_title_rows'] and not translation['missing_body_rows']
         other = sum(r['source_row_asin'] not in (None,asin) for r in reviews)
-        warnings = ['使用本批网页原声导出；平台附带的AI标签未用于本次优缺点分析。']
+        warnings = ['使用本批原始评论；平台附带的AI标签未用于本次优缺点分析。']
         if other:
             warnings.append(f'{other}条评论为其它变体，按目标报告归组，原ASIN和型号完整保留；结论仅适用于本批变体样本。')
         if not translation['complete']:
             warnings.append('网页译文不完整，按原文分析。')
-        proof_path = Path(origin['download_evidence_file']) if origin else path.parent / 'download.json'
+        proof_path = (Path(user_import['import_file']) if user_import is not None else
+                      Path(origin['download_evidence_file']) if origin else path.parent / 'download.json')
         return {'schema':'sellersprite-reviews.v1','asin':asin,'site':'US','source_sheet':'评论信息',
             'source':SOURCE,'source_file':str(path),'source_sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
             'read_at':now_iso(),'review_count':len(reviews),'headers':headers,'reviews':reviews,

@@ -170,4 +170,25 @@ python modules/competitor_analysis/update_competitor_summary.py `
 
 不能借增量入口删掉与新增竞品无关的已有结论，也不能用一句“产品有缺陷”替代具体原因。执行后检查总评确实包含本批全部入选差评的主要问题，保留原有可继续使用的建议。
 
-源码、测试和规则说明纳入 Git；真实评论表、编号材料、智能体结果和回填工作簿仅保存在本地输出目录，不提交到公开仓库。
+## 用户提供父体评论与已有成品重跑
+
+用户提供的父ASIN命名Excel先通过正式导入入口绑定原文件和商品数据源。文件名须含括号中的父ASIN，商品数据源须有ASIN和父ASIN列。目标子体必须对应该父体，已知属于其它父体的原评论ASIN拒绝导入。未列在商品源中的同文件变体按用户提供的父体文件约定保留，原ASIN和型号不改写。遇归属不明的文件先核对，用户确认暂不处理时排除整份文件。
+
+```powershell
+python modules/review_research/user_review_source.py --export "用户评论(父ASIN).xlsx" --workbook "原报告.xlsx" --asin B012345678 --output "本批/B012345678/user-source.json"
+python modules/competitor_analysis/sellersprite_review_analysis.py prepare --export "本批/B012345678/user-source.json" --asin B012345678 --output-dir "本批/B012345678"
+```
+
+导入记录保存真实路径和SHA-256，后续prepare、check和最终来源验收均重新核验原文件和商品源。用户导入不要求网页下载凭证，也不生成网页下载证据。仍按当前选样、主智能体好评、全新上下文子智能体差评及证据复核规则执行，再调用check生成分析JSON和追加三列的评论副本。
+
+某款未提供对应来源时，省略导入命令的 `--export` 生成缺源记录。该款显示“未提供评论源（未分析）”，不推断平台有没有评论。缺源状态不能通过完整调研验收。用户授权的局部评论重跑可明确接受缺源，交付时注明范围。
+
+已有WPS嵌图成品使用安全入口，仅局部更新竞品优缺点、总结和唯一评价数据源。输出必须是新文件，全部非目标ZIP部件、原媒体、样式、竞品行高列宽及合并保持。源页原字段完整，左侧增加目标ASIN，末尾只保留优点归纳、差评原因、分析说明三列。缺点按提及占比降序显示。含额外原生对象的源页会拒绝静默替换，由当前AI定点处理。
+
+```powershell
+python modules/competitor_analysis/rerun_review_batch.py --workbook "原报告.xlsx" --output "新评论修正版.xlsx" --analyses "商品一/checked.json" "商品二/checked.json" --summary "本批总结.txt" --allow-missing-sources
+```
+
+只有本批确实包含已确认缺源且交付范围为局部评论重跑时使用 `--allow-missing-sources`。该参数不绕过完整报告门禁。保存后还须检查文字区域，ZIP结构核对不能代替实际显示检查。此入口不重跑关键词、市场、选款、图片采集或网页评论下载。
+
+源码、测试和规则说明纳入Git。真实评论表、编号材料、智能体结果和回填工作簿仅保存在本地输出目录，不提交到公开仓库。

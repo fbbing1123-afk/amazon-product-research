@@ -90,10 +90,11 @@ def summary_and_improvement_text(analysis: dict[str, Any]) -> str:
 
     lines = [f"总结：{summary}"] if summary else []
     if improvements:
-        if lines:
-            lines.append("")
         lines.append("改进方式：")
-        lines.extend(f"{pain_point} -> {solution}" for pain_point, solution in improvements)
+        lines.extend(
+            f"{index}. {pain_point} -> {solution}"
+            for index, (pain_point, solution) in enumerate(improvements, 1)
+        )
     return "\n".join(lines)
 
 

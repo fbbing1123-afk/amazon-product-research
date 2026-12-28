@@ -170,7 +170,9 @@ class ReviewCompletionTests(unittest.TestCase):
             files.append(str(path))
         flow = new_run(self.report, self.root/'batch')
         snapshot = flow.state['snapshot']
-        with patch('shared.quality_gates.validate_keyword_research'), \
+        # 此例只验证评价编排，商品图片门禁由独立source_images测试覆盖。
+        with patch('shared.source_images.validate_source_images'), \
+             patch('shared.quality_gates.validate_keyword_research'), \
              patch('shared.quality_gates.validate_category_layout'), \
              patch('shared.quality_gates.validate_category_research'), \
              patch('shared.quality_gates.validate_overview_charts'), \
@@ -190,7 +192,7 @@ class ReviewCompletionTests(unittest.TestCase):
             self.assertEqual(0, flow.drive())
         self.assertEqual('completed', flow.state['status'])
         self.assertEqual(6, validate_sources(Path(flow.state['current_workbook']), self.analyses)['reviews'])
-        self.assertEqual(7, sum(json.loads(line)['event'] == 'checkpoint_imported'
+        self.assertEqual(len(flow.state['stages'])-1, sum(json.loads(line)['event'] == 'checkpoint_imported'
                                 for line in (flow.directory/'events.jsonl').read_text(encoding='utf-8').splitlines()))
 
     def test_valid_export_with_no_selected_negative_reviews_uses_slash(self):

@@ -50,7 +50,7 @@ def make_packet(export: Path, asin: str, *, review_asin: str | None = None) -> d
     """从原始导出重新读取，不读取旧评论工作表、翻译或痛点缓存。"""
     source = read_export(export, asin)
     selected_asin = asin_from_input(review_asin) if review_asin is not None else None
-    if not {'赞同数', '点赞'}.intersection(source['headers']) and source.get('review_availability') not in ('no_public_reviews', 'no_download_entry'):
+    if not {'赞同数', '点赞'}.intersection(source['headers']) and source.get('review_availability') not in ('no_public_reviews', 'no_download_entry', 'source_not_provided'):
         raise ValueError("评论表缺少赞同数列，无法按用户要求排序")
     # 默认纳入所有有原始ASIN的变体；只有用户明确指定时才进一步精确筛选。
     scoped = [r for r in source['reviews'] if r['source_row_asin']
@@ -80,7 +80,10 @@ def make_packet(export: Path, asin: str, *, review_asin: str | None = None) -> d
         # 网页来源绑定下载凭证，原Excel不变时也不能替换目标报告证明。
         packet['source_evidence'] = {key:source[key] for key in (
             'source', 'download_evidence_file', 'download_evidence_sha256')}
-    if source.get('review_availability') in ('no_public_reviews', 'no_download_entry'):
+    if source.get('source') == 'user_provided_review_export':
+        packet['source_evidence'] = {key: source[key] for key in (
+            'source', 'original_export_file', 'original_export_sha256', 'parent_asin')}
+    if source.get('review_availability') in ('no_public_reviews', 'no_download_entry', 'source_not_provided'):
         packet['review_availability'] = source['review_availability']
         packet['source_evidence'] = {'source':source['source'],'supporting_files':source['supporting_files']}
     packet["packet_digest"] = digest(packet)
@@ -362,7 +365,7 @@ def main() -> int:
                 raise ValueError("校验结果必须写到新的独立文件")
             args.output.parent.mkdir(parents=True, exist_ok=True)
             annotated = None
-            if analysis.get('review_availability') not in ('no_public_reviews', 'no_download_entry'):
+            if analysis.get('review_availability') not in ('no_public_reviews', 'no_download_entry', 'source_not_provided'):
                 annotated = args.output.with_name(Path(analysis["source_file"]).stem + "_含分析.xlsx")
                 annotation = annotate_export(load_packet(args.packet), analysis, annotated)
                 analysis["annotated_export"] = annotation["output"]

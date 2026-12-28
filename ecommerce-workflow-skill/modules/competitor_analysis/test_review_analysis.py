@@ -215,10 +215,10 @@ class CompetitorReviewAnalysisTests(unittest.TestCase):
                 self.assertEqual(worksheet["A11"].value, "总结及改进方式")
                 self.assertEqual(
                     worksheet["C11"].value,
-                    "总结：此类产品整体操作简单，但连接稳定性仍有提升空间。\n\n"
+                    "总结：此类产品整体操作简单，但连接稳定性仍有提升空间。\n"
                     "改进方式：\n"
-                    "产品失效 -> 加强耐久测试与出厂老化检测\n"
-                    "连接不稳 -> 优化配网流程和系统兼容性",
+                    "1. 产品失效 -> 加强耐久测试与出厂老化检测\n"
+                    "2. 连接不稳 -> 优化配网流程和系统兼容性",
                 )
                 self.assertEqual(worksheet["C9"].border.left.style, "thin")
                 self.assertEqual(worksheet["C11"].border.left.style, "thin")

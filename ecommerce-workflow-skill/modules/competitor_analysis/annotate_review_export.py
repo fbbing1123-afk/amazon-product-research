@@ -100,10 +100,10 @@ def required_height(values):
 
 def annotate_export(packet, analysis, output: Path):
     """写独立评论表副本，只追加分析列，不重存图形、链接和其它原生部件。"""
-    original = Path(packet["source_file"])
+    source = read_export(Path(packet['source_file']), packet['asin'])
+    original = Path(source.get('original_export_file', packet['source_file']))
     if output.exists() or output.resolve() == original.resolve():
         raise ValueError("分析评论表必须使用不存在的独立输出文件")
-    source = read_export(original, packet["asin"])
     records = annotation_rows(packet, analysis, source)
     first_column = len(source["headers"]) + 1
     last_column = first_column + len(HEADERS) - 1
@@ -189,7 +189,7 @@ def annotate_export(packet, analysis, output: Path):
                 if any(checked.read(name) != archive.read(name) for name in archive.namelist() if name not in updates):
                     raise ValueError("评论分析表修改了非目标部件")
             reread = (read_export(staged, packet['asin'], validated_source=source)
-                      if source.get('source') == 'sellersprite_web_original_review_export'
+                      if source.get('source') in ('sellersprite_web_original_review_export', 'user_provided_review_export')
                       else read_export(staged, packet['asin']))
             if reread["headers"] != source["headers"] + HEADERS:
                 raise ValueError("新增分析列表头验收失败")

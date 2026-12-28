@@ -96,7 +96,13 @@ def json_value(value):
 def read_export(path: Path, asin: str, *, validated_source: dict | None = None) -> dict:
     """只读校验下载表；保留所有原始字段，不擅自筛选评论或补造子体 ASIN。"""
     asin = asin_from_input(asin)
+    if validated_source and validated_source.get('source') == 'user_provided_review_export':
+        from review_research.user_review_source import read_annotated_source
+        return read_annotated_source(path, asin, validated_source)
     if Path(path).suffix.lower() == '.json':
+        from review_research.user_review_source import SOURCE as USER_SOURCE, MISSING, read_user_source
+        if json.loads(Path(path).read_text(encoding='utf-8-sig')).get('source') in (USER_SOURCE, MISSING):
+            return read_user_source(path, asin)
         from review_research.missing_review_entry import SOURCE, read_notice
         if json.loads(Path(path).read_text(encoding='utf-8-sig')).get('source') == SOURCE:
             return read_notice(path, asin)

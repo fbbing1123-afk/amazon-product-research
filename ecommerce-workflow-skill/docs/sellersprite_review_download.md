@@ -29,7 +29,9 @@ python modules/review_research/download_sellersprite_reviews.py B0DT8TCBNG --out
 python modules/review_research/download_sellersprite_reviews.py B0DT8TCBNG --import-file "已下载评论.xlsx" --output-dir outputs/review-sources
 ```
 
-默认自动读取本项目保存的端口；可用 `--cdp 实际CDP地址` 显式覆盖；`--download-timeout 180` 控制点击后等待下载事件的秒数。
+默认读取项目启动器保存的端口，`--cdp`指定地址也必须通过配置、监听进程程序路径及专用用户目录校验。配置缺失或身份不一致时拒绝连接，由当前AI运行项目启动器恢复。`--download-timeout 180`控制点击后等待下载事件的秒数。本地导入不读取浏览器配置。
+
+用户提供的父ASIN命名评论Excel使用[用户来源导入](sellersprite_review_analysis.md#用户提供父体评论与已有成品重跑)，无需网页下载凭证。导入记录绑定真实原文件与商品源指纹，不生成伪造的download.json。网页下载来源继续要求原有下载证据。
 
 ## 实际流程与输出
 

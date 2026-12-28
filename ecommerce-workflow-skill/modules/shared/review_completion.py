@@ -19,7 +19,7 @@ def load_analyses(paths):
     return results
 
 
-def validate_sources(path, analyses):
+def validate_sources(path, analyses, *, allow_missing_sources=False):
     """重读所有原文件，比对完整源页、证据和每款优缺点，不能凭占位文字通过。"""
     from competitor_analysis.merge_review_sources import merged_data, validate_merged, verify_analysis
     from competitor_analysis.sellersprite_review_analysis import locate_cells
@@ -30,7 +30,9 @@ def validate_sources(path, analyses):
     checked = []
     for analysis in analyses:
         packet, result = verify_analysis(analysis)
-        if packet['source_review_count'] <= 0 and packet.get('review_availability') not in ('no_public_reviews', 'no_download_entry'):
+        if packet.get('review_availability') == 'source_not_provided' and not allow_missing_sources:
+            raise ValueError(f"{packet['asin']} 未提供评论源，只能交付明确标注的局部重跑结果")
+        if packet['source_review_count'] <= 0 and packet.get('review_availability') not in ('no_public_reviews', 'no_download_entry', 'source_not_provided'):
             raise ValueError(f"{packet['asin']} 原始评论导出为空，不能判定评价完成")
         checked.append(result)
     # 复用合并模块的同一数据契约；只生成期望值，不再写入报告。
