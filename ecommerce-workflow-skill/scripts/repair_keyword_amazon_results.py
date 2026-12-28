@@ -17,7 +17,7 @@ from keyword_trends.sellersprite_playwright_runner import extract_amazon_result
 
 
 sys.path.insert(0, str((Path(__file__).resolve().parent / "../modules").resolve()))
-from shared.browser_runtime import get_browser_port
+from shared.browser_runtime import assert_project_browser, get_browser_port
 
 def main() -> int:
     parser = argparse.ArgumentParser()
@@ -42,7 +42,7 @@ def main() -> int:
             keyword_rows.append(row)
 
     with sync_playwright() as playwright:
-        browser = playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{args.port}")
+        browser = playwright.chromium.connect_over_cdp(assert_project_browser(f"http://127.0.0.1:{args.port}"))
         page = next(
             page
             for context in browser.contexts

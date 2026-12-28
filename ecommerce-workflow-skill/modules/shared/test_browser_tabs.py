@@ -78,7 +78,8 @@ class TaskTabTests(unittest.TestCase):
         context = Mock(pages=[user], new_page=Mock(return_value=task))
         browser = Mock(contexts=[context])
         runtime = Mock(chromium=Mock(connect_over_cdp=Mock(return_value=browser)))
-        _, _, selected = runner.connect_cdp(runtime, 9223)
+        with patch.object(runner, 'assert_project_browser', side_effect=lambda endpoint: endpoint):
+            _, _, selected = runner.connect_cdp(runtime, 9223)
         self.assertIs(selected, task)
         tabs.complete_task_page(task)
         runner.disconnect_browser(browser)
@@ -90,7 +91,8 @@ class TaskTabTests(unittest.TestCase):
         user = self.page(runner.SELLERSPRITE_URL)
         context = Mock(pages=[user])
         runtime = Mock(chromium=Mock(connect_over_cdp=Mock(return_value=Mock(contexts=[context]))))
-        with patch.object(runner, 'sellersprite_ready', return_value=True):
+        with patch.object(runner, 'sellersprite_ready', return_value=True), \
+             patch.object(runner, 'assert_project_browser', side_effect=lambda endpoint: endpoint):
             browser, _, selected = runner.connect_cdp(runtime, 9223)
         self.assertIs(selected, user)
         context.new_page.assert_not_called()
@@ -173,7 +175,8 @@ class AsyncTaskTabTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(all(Path(c['image']).is_file() for c in manifest['charts'].values()))
             page.close.side_effect = closing
             args = SimpleNamespace(report_url=url, output_dir=root, loaded_count=5, cdp='fixture')
-            with patch.object(reports, 'async_playwright', return_value=manager):
+            with patch.object(reports, 'async_playwright', return_value=manager), \
+                 patch.object(reports, 'assert_project_browser', side_effect=lambda endpoint: endpoint):
                 if fail:
                     with self.assertRaisesRegex(RuntimeError, '模拟截图失败'):
                         await reports.capture(args)
@@ -228,6 +231,7 @@ class KeywordExportTabTests(unittest.TestCase):
             runtime = Mock(chromium=Mock(connect_over_cdp=Mock(return_value=browser)))
             manager = Mock(__enter__=Mock(return_value=runtime), __exit__=Mock(return_value=False))
             stack.enter_context(patch('playwright.sync_api.sync_playwright', return_value=manager))
+            stack.enter_context(patch.object(keywords, 'assert_project_browser', side_effect=lambda endpoint: endpoint))
             for name, value in {'sellersprite_ready':True, 'restore_storage_state':None,
                                 'ensure_sellersprite_logged_in':None, 'navigate_sellersprite_tool':None,
                                 'ensure_sellersprite_site':{'site':'US','status':'matched'},
@@ -236,7 +240,8 @@ class KeywordExportTabTests(unittest.TestCase):
                                 'wait_for_export_ready_playwright':'https://www.sellersprite.com/fixture.xlsx',
                                 'download_export_file':exported}.items():
                 stack.enter_context(patch.object(keywords, name, return_value=value))
-            config = {'expand_keywords_url':'https://www.sellersprite.com/v3/extend/keywords',
+            config = {'browser': {'debugger_address': 'http://fixture:9223'},
+                      'expand_keywords_url':'https://www.sellersprite.com/v3/extend/keywords',
                       'my_exports_url':'https://www.sellersprite.com/v3/my-exports', 'download_dir':str(root)}
             if corrupt:
                 with self.assertRaises(BadZipFile):

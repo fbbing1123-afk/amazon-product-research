@@ -26,7 +26,7 @@ MODULES_DIR = Path(__file__).resolve().parents[1]
 if str(MODULES_DIR) not in sys.path:
     sys.path.insert(0, str(MODULES_DIR))
 
-from shared.browser_runtime import get_cdp_url
+from shared.browser_runtime import assert_project_browser, get_cdp_url
 from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_page
 from shared.worksheet_rows import insert_rows_preserving_merges
 from shared.marketplaces import ensure_sellersprite_site, get_marketplace, normalize_site_code
@@ -535,7 +535,7 @@ def run_browser_flow(config: dict[str, Any], info: TemplateInfo) -> Path:
         try:
             # CDP 连接必须有硬上限，避免浏览器渲染器无响应时卡住整个工作流。
             browser = p.chromium.connect_over_cdp(
-                debugger_address,
+                assert_project_browser(debugger_address),
                 timeout=CDP_CONNECT_TIMEOUT_MS,
             )
         except Exception as exc:

@@ -24,7 +24,7 @@ MISSING = {"", "/", "-", "--", "n/a", "none", "null", "暂无", "无数据"}
 
 
 sys.path.insert(0, str((Path(__file__).resolve().parent / "..").resolve()))
-from shared.browser_runtime import get_cdp_url
+from shared.browser_runtime import assert_project_browser, get_cdp_url
 from shared.amazon_access import AmazonAccessRequired, ensure_amazon_access, goto_amazon, pending_amazon_access_page
 from shared.sellersprite_plugin_login import ensure_sellersprite_plugin_login
 from shared.product_identity import product_asin, site_from_product_url
@@ -275,7 +275,7 @@ class PluginCollector:
 
             if self.runtime is None:
                 self.runtime = sync_playwright().start()
-            browser = self.runtime.chromium.connect_over_cdp(self.endpoint, timeout=20_000)
+            browser = self.runtime.chromium.connect_over_cdp(assert_project_browser(self.endpoint), timeout=20_000)
             if not browser.contexts:
                 raise RuntimeError("项目浏览器没有已登录上下文，请先打开项目浏览器")
             context = browser.contexts[0]

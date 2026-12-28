@@ -14,6 +14,10 @@ from review_research.download_sellersprite_reviews import NeedsUserAction
 
 
 class RouterTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        # 调度测试只连接假浏览器，真实身份门禁由独立测试覆盖。
+        self.enterContext(patch('scripts.run_review_prefetch.assert_project_browser', side_effect=lambda endpoint: endpoint))
+
     async def test_no_download_entry_counts_as_completed_and_keeps_basics(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);source=root/'input.xlsx';source.write_bytes(b'fixture')
@@ -251,6 +255,9 @@ class EvidenceTests(unittest.TestCase):
 
 
 class BoundedPrefetchTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch('scripts.run_review_prefetch.assert_project_browser', side_effect=lambda endpoint: endpoint))
+
     async def run_scenario(self, challenge=False):
         """真实调度与预取逻辑，页面和文件I/O替换为可控边界。"""
         with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:

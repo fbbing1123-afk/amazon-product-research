@@ -59,6 +59,7 @@ class CategoryAccessTests(unittest.IsolatedAsyncioTestCase):
                 return_value=Mock(contexts=[context]))))
             items = [{'url':f'https://www.amazon.com/gp/bestsellers/{i}', 'row':10+i, 'label':str(i)} for i in (1,2)]
             with patch.object(categories, 'iter_category_rows', return_value=items), \
+                 patch.object(categories, 'assert_project_browser', side_effect=lambda endpoint: endpoint), \
                  patch.object(categories, 'async_playwright', return_value=manager), \
                  patch.object(categories, 'capture', side_effect=AmazonAccessRequired('人工验证')) as capture:
                 self.assertEqual(await categories.run(args), 1)
@@ -87,6 +88,7 @@ class CategoryAccessTests(unittest.IsolatedAsyncioTestCase):
                 manager.__aenter__.return_value = Mock(chromium=Mock(connect_over_cdp=AsyncMock(
                     return_value=Mock(contexts=[context]))))
                 with patch.object(categories, 'iter_category_rows', return_value=[{'url':url,'row':11,'label':'样本'}]), \
+                     patch.object(categories, 'assert_project_browser', side_effect=lambda endpoint: endpoint), \
                      patch.object(categories, 'async_playwright', return_value=manager), \
                      patch.object(categories, 'capture', AsyncMock(return_value={'pixels':[1600,800],'monthly_sales':100})):
                     self.assertEqual(await categories.run(args), 0)

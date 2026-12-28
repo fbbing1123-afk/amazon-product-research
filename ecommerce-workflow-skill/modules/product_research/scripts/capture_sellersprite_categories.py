@@ -28,7 +28,7 @@ CAPTURE_WIDTH = 1600
 
 
 sys.path.insert(0, str((Path(__file__).resolve().parent / "../..").resolve()))
-from shared.browser_runtime import get_cdp_url
+from shared.browser_runtime import assert_project_browser, get_cdp_url
 from shared.sellersprite_plugin_login import (
     LOGIN_PROMPT, ensure_sellersprite_plugin_login_async, sellersprite_plugin_login_required_async,
 )
@@ -235,7 +235,7 @@ async def run(args):
     failed = False
     try:
         async with async_playwright() as runtime:
-            browser = await runtime.chromium.connect_over_cdp(args.cdp, timeout=20000)
+            browser = await runtime.chromium.connect_over_cdp(assert_project_browser(args.cdp), timeout=20000)
             context = browser.contexts[0]
             for item in items:
                 url, started = item['url'], time.monotonic()

@@ -15,7 +15,7 @@ from openpyxl import load_workbook
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL_ROOT / "modules"))
-from shared.browser_runtime import CONFIG_PATH, get_cdp_url
+from shared.browser_runtime import assert_project_browser, CONFIG_PATH, get_cdp_url
 from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_page
 
 
@@ -384,7 +384,7 @@ def run(
 
     runtime = sync_playwright().start()
     try:
-        browser = runtime.chromium.connect_over_cdp(get_cdp_url(), timeout=20_000)
+        browser = runtime.chromium.connect_over_cdp(assert_project_browser(get_cdp_url()), timeout=20_000)
         if not browser.contexts:
             raise FlowError("项目浏览器没有可用上下文")
         page = track_task_page(browser.contexts[0].new_page(), "AI 找竞品")

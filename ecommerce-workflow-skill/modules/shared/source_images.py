@@ -307,7 +307,7 @@ async def repair_source_images(source, output, cache_dir, *, site=None, postal=N
     """同ASIN图片、源网址、当前商品页依次补取，单款失败先继续其它商品。"""
     from shared.research_workflow import sha, write_json
     from shared.marketplaces import get_marketplace
-    from shared.browser_runtime import get_cdp_url
+    from shared.browser_runtime import assert_project_browser, get_cdp_url
     from competitor_analysis.collect_product_images import collect_main_image, validate_asset, valid_image_url
     from shared.amazon_access import goto_amazon_async, AmazonAccessRequired
     from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_page_async
@@ -364,7 +364,7 @@ async def repair_source_images(source, output, cache_dir, *, site=None, postal=N
         try:
             from playwright.async_api import async_playwright
             async with async_playwright() as runtime:
-                browser = await runtime.chromium.connect_over_cdp(cdp or get_cdp_url(), timeout=15000)
+                browser = await runtime.chromium.connect_over_cdp(assert_project_browser(cdp or get_cdp_url()), timeout=15000)
                 context = browser.contexts[0]
                 consecutive_failures = 0
                 for asin in pending:

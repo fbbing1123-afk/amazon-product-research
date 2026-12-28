@@ -18,7 +18,7 @@ WORKFLOW_MODULES_DIR = Path(__file__).resolve().parents[1]
 if str(WORKFLOW_MODULES_DIR) not in sys.path:
     sys.path.insert(0, str(WORKFLOW_MODULES_DIR))
 
-from shared.browser_runtime import get_browser_port
+from shared.browser_runtime import assert_project_browser, get_browser_port
 from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_pages
 from shared.keyword_recovery import CONSECUTIVE_FAILURE_LIMIT, missing_fields
 from shared.failure_evidence import capture_failure
@@ -97,7 +97,7 @@ def build_chart_jobs(project_dir: Path, keywords: Sequence[str], prefix: str) ->
 
 
 def connect_cdp(playwright, port: int, storage_state: Path | None = None):
-    browser = playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=20000)
+    browser = playwright.chromium.connect_over_cdp(assert_project_browser(f"http://127.0.0.1:{port}"), timeout=20000)
     if browser.contexts:
         context = browser.contexts[0]
     else:

@@ -16,7 +16,7 @@ function Get-ProjectBrowserProcesses {
 }
 
 function Test-ProjectDevToolsEndpoint {
-  param([int]$DebugPort, [string]$ProfileDir)
+  param([int]$DebugPort, [string]$ProfileDir, [string]$BrowserPath = '')
   $listeners = @(Get-NetTCPConnection -LocalPort $DebugPort -State Listen -ErrorAction SilentlyContinue)
   if (-not $listeners.Count) { return $false }
   $expected = [System.IO.Path]::GetFullPath($ProfileDir).TrimEnd('\')
@@ -25,6 +25,8 @@ function Test-ProjectDevToolsEndpoint {
     if (-not $owner -or (Get-BrowserProfileFromCommandLine ([string]$owner.CommandLine)) -ine $expected) {
       return $false
     }
+    if ($BrowserPath -and [System.IO.Path]::GetFullPath([string]$owner.ExecutablePath) -ine
+        [System.IO.Path]::GetFullPath($BrowserPath)) { return $false }
   }
   try {
     $response = Invoke-RestMethod -Uri "http://127.0.0.1:$DebugPort/json/version" -TimeoutSec 2

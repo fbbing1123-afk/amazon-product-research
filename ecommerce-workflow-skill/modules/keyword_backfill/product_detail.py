@@ -11,7 +11,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwrig
 
 from shared.amazon_access import amazon_challenge_visible, goto_amazon, pending_amazon_access_page
 from shared.asin_collection_links import SITES, normalize_site
-from shared.browser_runtime import CONFIG_PATH, get_cdp_url
+from shared.browser_runtime import assert_project_browser, CONFIG_PATH, get_cdp_url
 from shared.browser_tabs import close_completed_task_page, complete_task_page, track_task_page
 from shared.marketplaces import MARKETPLACES, ensure_amazon_postal_code
 
@@ -109,7 +109,7 @@ def inspect_product(asin, site, directory):
     if not CONFIG_PATH.is_file():
         raise ValueError("请先运行项目浏览器启动器")
     with sync_playwright() as runtime:
-        browser = runtime.chromium.connect_over_cdp(get_cdp_url(), timeout=20000)
+        browser = runtime.chromium.connect_over_cdp(assert_project_browser(get_cdp_url()), timeout=20000)
         context = browser.contexts[0]
         if pending_amazon_access_page(context):
             raise ValueError("项目浏览器有待处理的 Amazon 确认页，先恢复原页")

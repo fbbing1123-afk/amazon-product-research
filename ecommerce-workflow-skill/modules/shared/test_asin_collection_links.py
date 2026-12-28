@@ -114,6 +114,7 @@ class PreflightTests(unittest.TestCase):
         manager.__enter__ = Mock(return_value=runtime)
         manager.__exit__ = Mock(return_value=False)
         with patch('playwright.sync_api.sync_playwright', return_value=manager), \
+             patch.object(module, 'assert_project_browser', side_effect=lambda endpoint: endpoint), \
              patch.object(module, 'debugger_ready', return_value=True), \
              patch.object(module, 'start_project_browser', return_value='127.0.0.1:9223'), \
              patch.object(module, 'ensure_sellersprite_logged_in') as login, \

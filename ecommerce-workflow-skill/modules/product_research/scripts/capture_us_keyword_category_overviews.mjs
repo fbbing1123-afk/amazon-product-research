@@ -1,4 +1,4 @@
-import { getDebuggerAddress } from "../../shared/browser_runtime.mjs";
+import { assertProjectBrowser, getDebuggerAddress } from "../../shared/browser_runtime.mjs";
 import { chromium } from "./chart-runtime/node_modules/playwright/index.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -59,7 +59,7 @@ async function connectBrowser(debuggerAddress) {
     "CDP version probe",
   );
   stage(`连接项目 Chrome：${version.Browser || debuggerAddress}`);
-  return chromium.connectOverCDP(`http://${debuggerAddress}`, { timeout: 15_000 });
+  return chromium.connectOverCDP(assertProjectBrowser(`http://${debuggerAddress}`), { timeout: 15_000 });
 }
 
 function compactPostal(value) {

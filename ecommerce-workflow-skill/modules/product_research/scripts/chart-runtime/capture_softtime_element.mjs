@@ -1,4 +1,4 @@
-import { getDebuggerAddress } from "../../../shared/browser_runtime.mjs";
+import { assertProjectBrowser, getDebuggerAddress } from "../../../shared/browser_runtime.mjs";
 import { chromium } from "playwright";
 import sharp from "sharp";
 
@@ -36,7 +36,7 @@ async function main() {
     throw new Error("Missing --url or --output");
   }
 
-  const browser = await chromium.connectOverCDP(`http://${debuggerAddress}`, {
+  const browser = await chromium.connectOverCDP(assertProjectBrowser(`http://${debuggerAddress}`), {
     timeout: 20000,
   });
   try {

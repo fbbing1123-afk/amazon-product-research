@@ -24,7 +24,7 @@ from product_research.scripts.populate_market_summary import refresh_summary
 from product_research.scripts.refresh_sellersprite_category_images import refresh_images
 from review_research.download_sellersprite_reviews import asin_from_input, now_iso, write_json
 from review_research.prefetch_sellersprite_reviews import DownloadRouter, prefetch_one
-from shared.browser_runtime import get_cdp_url
+from shared.browser_runtime import assert_project_browser, get_cdp_url
 from shared.amazon_access import AmazonAccessRequired, ensure_amazon_access_async, pending_amazon_access_page
 from shared.quality_gates import validate_category_research, validate_zip_package
 from shared.asin_collection_links import infer_workbook_site
@@ -116,7 +116,7 @@ async def execute(args):
     (directory/'categories').mkdir()
     try:
         async with async_playwright() as runtime:
-            browser = await runtime.chromium.connect_over_cdp(args.cdp, timeout=20000)
+            browser = await runtime.chromium.connect_over_cdp(assert_project_browser(args.cdp), timeout=20000)
             context = browser.contexts[0]
             async with DownloadRouter(browser, directory/'downloads', log) as router:
                 async def review_job(asin):

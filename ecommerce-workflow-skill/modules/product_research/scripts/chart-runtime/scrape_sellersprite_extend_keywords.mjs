@@ -1,4 +1,4 @@
-import { getCdpUrl } from "../../../shared/browser_runtime.mjs";
+import { assertProjectBrowser, getCdpUrl } from "../../../shared/browser_runtime.mjs";
 import { chromium } from "playwright";
 import { writeFile } from "node:fs/promises";
 
@@ -65,7 +65,7 @@ async function main() {
   }
 
   const version = await (await fetch(`${getCdpUrl()}/json/version`)).json();
-  const browser = await chromium.connectOverCDP(version.webSocketDebuggerUrl, { timeout: 20_000 });
+  const browser = await chromium.connectOverCDP(assertProjectBrowser(version.webSocketDebuggerUrl), { timeout: 20_000 });
   const pages = browser.contexts()[0].pages();
   const page = pages.find((item) => item.url().includes("sellersprite.com"));
   if (!page) throw new Error("没有找到卖家精灵页面");

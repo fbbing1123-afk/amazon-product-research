@@ -23,7 +23,7 @@ IMAGE_HOSTS = {'m.media-amazon.com', 'images-na.ssl-images-amazon.com',
 
 
 sys.path.insert(0, str((Path(__file__).resolve().parent / "..").resolve()))
-from shared.browser_runtime import get_cdp_url
+from shared.browser_runtime import assert_project_browser, get_cdp_url
 from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_page_async
 from shared.amazon_access import (
     AmazonAccessRequired, ensure_amazon_access_async, goto_amazon_async, is_amazon_access_url, pending_amazon_access_page,
@@ -172,7 +172,7 @@ async def collect_batch(asins, output_dir, endpoint, postal_code='10001'):
     directory = Path(tempfile.mkdtemp(prefix='product-images-', dir=output_dir)).resolve()
     manifest = {'schema':'competitor-product-images.v1', 'products':{}}
     async with async_playwright() as runtime:
-        browser = await runtime.chromium.connect_over_cdp(endpoint, timeout=15000)
+        browser = await runtime.chromium.connect_over_cdp(assert_project_browser(endpoint), timeout=15000)
         context = browser.contexts[0]
         for asin in asins:
             pending = pending_amazon_access_page(context)

@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright
 
 
 sys.path.insert(0, str((Path(__file__).resolve().parent / "../..").resolve()))
-from shared.browser_runtime import get_cdp_url
+from shared.browser_runtime import assert_project_browser, get_cdp_url
 from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_page_async
 
 async def capture(args):
@@ -23,7 +23,7 @@ async def capture(args):
     args.output_dir.mkdir(parents=True, exist_ok=True)
     manifest = {'report_url': args.report_url, 'loaded_count': args.loaded_count, 'charts': {}}
     async with async_playwright() as runtime:
-        browser = await runtime.chromium.connect_over_cdp(args.cdp, timeout=20000)
+        browser = await runtime.chromium.connect_over_cdp(assert_project_browser(args.cdp), timeout=20000)
         context = browser.contexts[0]
         page = next((p for p in context.pages if p.url == args.report_url), None)
         if page is None:

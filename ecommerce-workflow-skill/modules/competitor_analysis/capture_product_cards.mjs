@@ -1,4 +1,4 @@
-import { getDebuggerAddress } from "../shared/browser_runtime.mjs";
+import { assertProjectBrowser, getDebuggerAddress } from "../shared/browser_runtime.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -179,7 +179,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   await mkdir(args.outputDir, { recursive: true });
 
-  const browser = await chromium.connectOverCDP(`http://${args.debuggerAddress}`);
+  const browser = await chromium.connectOverCDP(assertProjectBrowser(`http://${args.debuggerAddress}`));
   const page = findTargetPage(browser, args.urlIncludes);
   if (!page) {
     throw new Error("No Amazon collection search page is open in the project browser.");

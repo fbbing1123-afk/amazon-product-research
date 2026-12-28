@@ -24,9 +24,11 @@ class BrowserRuntimeTests(unittest.TestCase):
         self.config.write_text(json.dumps(value), encoding='utf-8-sig')
 
     def test_old_config_and_new_endpoint(self):
-        self.assertEqual(browser_runtime.get_browser_port(), 9223)
+        with self.assertRaises(ValueError):
+            browser_runtime.get_browser_port()
         self.save({'profile_dir': 'existing-profile'})
-        self.assertEqual(browser_runtime.get_browser_port(), 9223)
+        with self.assertRaises(ValueError):
+            browser_runtime.get_browser_port()
         self.save({'port': 19231, 'profile_dir': 'existing-profile'})
         self.assertEqual(browser_runtime.get_cdp_url(), 'http://127.0.0.1:19231')
         self.assertEqual(browser_runtime.get_debugger_address(), '127.0.0.1:19231')
@@ -46,7 +48,7 @@ class BrowserRuntimeTests(unittest.TestCase):
             'scripts/repair_keyword_amazon_results.py': {'port': 19233},
             'modules/competitor_analysis/collect_basic_facts.py': {'cdp': 'http://127.0.0.1:19233'},
             'modules/competitor_analysis/collect_product_images.py': {'cdp': 'http://127.0.0.1:19233'},
-            'modules/review_research/download_sellersprite_reviews.py': {'cdp': 'http://127.0.0.1:19233'},
+            'modules/review_research/download_sellersprite_reviews.py': {'cdp': None},
             'modules/product_research/scripts/capture_sellersprite_categories.py': {'cdp': 'http://127.0.0.1:19233'},
             'modules/product_research/scripts/capture_sellersprite_report_charts.py': {'cdp': 'http://127.0.0.1:19233'},
             'modules/keyword_trends/refresh_ppc_bids.py': {'debug_port': 19233},
@@ -78,13 +80,41 @@ class BrowserRuntimeTests(unittest.TestCase):
         manager = Mock(__enter__=Mock(return_value=runtime), __exit__=Mock(return_value=False))
         with patch('playwright.sync_api.sync_playwright', return_value=manager), \
              patch.object(module, 'debugger_ready', return_value=True), \
+             patch.object(module, 'assert_project_browser', side_effect=lambda endpoint: endpoint) as guard, \
              patch.object(module.subprocess, 'run') as launch, \
              patch.object(module, 'ensure_sellersprite_logged_in'), \
              patch.object(module, 'preflight_amazon'):
             result = module.run_preflight(debugger_address='127.0.0.1:9223', site='US', postal_code=None)
         launch.assert_called_once()
+        guard.assert_called_once_with('http://127.0.0.1:19234')
         runtime.chromium.connect_over_cdp.assert_called_once_with('http://127.0.0.1:19234')
         self.assertEqual(result['debugger_address'], '127.0.0.1:19234')
+
+    def test_identity_guard_rejects_failures_before_connect(self):
+        import subprocess
+        for result in (Mock(returncode=1), OSError('missing'), subprocess.TimeoutExpired('guard',20)):
+            with self.subTest(result=type(result).__name__):
+                with patch.object(browser_runtime.subprocess, 'run', **(
+                        {'side_effect':result} if isinstance(result,Exception) else {'return_value':result})):
+                    with self.assertRaises(RuntimeError):
+                        browser_runtime.assert_project_browser('http://127.0.0.1:19234')
+        with patch.object(browser_runtime.subprocess, 'run', return_value=Mock(returncode=0)) as run:
+            endpoint='http://127.0.0.1:19234'
+            self.assertEqual(endpoint,browser_runtime.assert_project_browser(endpoint))
+            self.assertIn(str(self.config),run.call_args.args[0])
+
+    def test_preflight_never_connects_when_identity_rejected(self):
+        from competitor_analysis import preflight_browser as module
+        self.save({'port':19234})
+        runtime=Mock()
+        manager=Mock(__enter__=Mock(return_value=runtime),__exit__=Mock(return_value=False))
+        with patch('playwright.sync_api.sync_playwright',return_value=manager), \
+             patch.object(module,'debugger_ready',return_value=True), \
+             patch.object(module.subprocess,'run'), \
+             patch.object(module,'assert_project_browser',side_effect=RuntimeError('wrong profile')):
+            with self.assertRaisesRegex(RuntimeError,'wrong profile'):
+                module.run_preflight(debugger_address='127.0.0.1:19234',site='US',postal_code=None)
+        runtime.chromium.connect_over_cdp.assert_not_called()
 
     def test_imported_keyword_function_reads_changed_config_at_call_time(self):
         from keyword_trends import sellersprite_playwright_runner as runner

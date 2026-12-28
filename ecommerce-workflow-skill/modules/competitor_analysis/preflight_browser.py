@@ -19,7 +19,7 @@ from keyword_backfill.seller_sprite_keyword_tool import (  # noqa: E402
     ensure_sellersprite_logged_in,
 )
 from review_research.scrape_amazon_reviews import preflight_amazon  # noqa: E402
-from shared.browser_runtime import get_debugger_address
+from shared.browser_runtime import assert_project_browser, get_debugger_address
 from shared.marketplaces import get_marketplace  # noqa: E402
 from shared.amazon_access import AmazonAccessRequired
 from keyword_trends.sellersprite_playwright_runner import ManualActionRequired
@@ -97,7 +97,7 @@ def run_preflight(*, debugger_address: str, site: str, postal_code: str | None) 
     with sync_playwright() as playwright:
         page = None
         try:
-            browser = playwright.chromium.connect_over_cdp(endpoint)
+            browser = playwright.chromium.connect_over_cdp(assert_project_browser(endpoint))
             context = browser.contexts[0] if browser.contexts else browser.new_context()
             sellersprite_page = find_page(context, lambda item: "sellersprite.com" in (urlparse(item.url).hostname or ""))
             page = sellersprite_page

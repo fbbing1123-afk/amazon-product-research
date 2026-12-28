@@ -26,7 +26,7 @@ MODULES_DIR = Path(__file__).resolve().parents[1]
 if str(MODULES_DIR) not in sys.path:
     sys.path.insert(0, str(MODULES_DIR))
 
-from shared.browser_runtime import get_debugger_address
+from shared.browser_runtime import assert_project_browser, get_debugger_address
 from shared.marketplaces import (
     amazon_location_text,
     amazon_postal_code_matches,
@@ -1084,7 +1084,7 @@ def collect_reviews(
 ) -> list[AsinResult]:
     sync_playwright = require_sync_playwright()
     with sync_playwright() as playwright:
-        browser = playwright.chromium.connect_over_cdp(f"http://{debugger_address}")
+        browser = playwright.chromium.connect_over_cdp(assert_project_browser(f"http://{debugger_address}"))
         context = browser.contexts[0] if browser.contexts else browser.new_context()
         preflight_page = context.new_page()
         try:

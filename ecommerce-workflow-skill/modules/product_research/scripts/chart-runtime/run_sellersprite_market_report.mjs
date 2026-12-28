@@ -1,7 +1,7 @@
 import { chromium } from "playwright";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { getDebuggerAddress } from "../../../shared/browser_runtime.mjs";
+import { assertProjectBrowser, getDebuggerAddress } from "../../../shared/browser_runtime.mjs";
 
 const REPORT_URL_RE = /^https:\/\/www\.sellersprite\.com\/v3\/custom-market-research\/\d+\/\d+\/?$/;
 const CHARTS = [
@@ -33,7 +33,7 @@ async function connectBrowser(address) {
   if (!version.ok) throw new Error(`项目浏览器CDP返回HTTP ${version.status}`);
   const body = await version.json();
   if (!body.webSocketDebuggerUrl) throw new Error("项目浏览器没有返回WebSocket地址");
-  return chromium.connectOverCDP(body.webSocketDebuggerUrl, { timeout: 30_000 });
+  return chromium.connectOverCDP(assertProjectBrowser(body.webSocketDebuggerUrl), { timeout: 30_000 });
 }
 
 async function findAmazonPage(context, amazonUrl) {

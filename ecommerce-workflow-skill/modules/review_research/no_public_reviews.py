@@ -56,7 +56,7 @@ def main():
     import sys
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
     from playwright.sync_api import sync_playwright
-    from shared.browser_runtime import get_cdp_url
+    from shared.browser_runtime import assert_project_browser, get_cdp_url
     from shared.amazon_access import goto_amazon
     from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_page
     from product_research.scripts.capture_sellersprite_categories import screenshot_clip
@@ -66,7 +66,7 @@ def main():
     parser.add_argument('--output-dir',type=Path,required=True)
     args=parser.parse_args()
     with sync_playwright() as runtime:
-        browser=runtime.chromium.connect_over_cdp(get_cdp_url(),timeout=20000)
+        browser=runtime.chromium.connect_over_cdp(assert_project_browser(get_cdp_url()),timeout=20000)
         context=browser.contexts[0]
         for item in args.asins:
             asin=asin_from_input(item)

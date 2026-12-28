@@ -1,4 +1,4 @@
-import { getDebuggerAddress } from "../../../shared/browser_runtime.mjs";
+import { assertProjectBrowser, getDebuggerAddress } from "../../../shared/browser_runtime.mjs";
 import { chromium } from "playwright";
 import { writeFile } from "node:fs/promises";
 import sharp from "sharp";
@@ -89,7 +89,7 @@ async function connectBrowserWithRetry(debuggerAddress) {
       stage(`CDP connection attempt ${attempt}/3`);
       return await withTimeout(
         // 直接连接浏览器 WebSocket，绕开项目浏览器 HTTP 入口偶发的握手超时。
-        () => chromium.connectOverCDP(socketUrl, { timeout: 30000 }),
+        () => chromium.connectOverCDP(assertProjectBrowser(socketUrl), { timeout: 30000 }),
         35000,
         "CDP connection",
       );

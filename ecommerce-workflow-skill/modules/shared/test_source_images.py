@@ -162,6 +162,7 @@ class SourceImageTests(unittest.TestCase):
         asset = {'asin': 'B022222222', 'status': 'ok', 'image_path':str(asset_path),
                  'sha256':hashlib.sha256(self.payload).hexdigest()}
         with patch('shared.source_images.download_image', side_effect=OSError('源网址失败')), \
+             patch('shared.browser_runtime.assert_project_browser', side_effect=lambda endpoint: endpoint), \
              patch('playwright.async_api.async_playwright', return_value=manager), \
              patch('shared.browser_tabs.track_task_page', side_effect=lambda page, label: page), \
              patch('shared.browser_tabs.complete_task_page'), \
@@ -185,6 +186,7 @@ class SourceImageTests(unittest.TestCase):
         book.close()
         manager, context = self.browser_fixture()
         with patch('shared.source_images.download_image', side_effect=OSError('源网址失败')), \
+             patch('shared.browser_runtime.assert_project_browser', side_effect=lambda endpoint: endpoint), \
              patch('playwright.async_api.async_playwright', return_value=manager), \
              patch('shared.browser_tabs.track_task_page', side_effect=lambda page, label: page), \
              patch('shared.amazon_access.goto_amazon_async', new_callable=AsyncMock), \

@@ -32,7 +32,7 @@ AMAZON_REVIEW_DOMAINS = frozenset({
 
 
 sys.path.insert(0, str((Path(__file__).resolve().parent / "..").resolve()))
-from shared.browser_runtime import get_cdp_url
+from shared.browser_runtime import assert_project_browser, get_cdp_url
 from shared.failure_evidence import capture_failure
 from shared.amazon_access import (
     AmazonAccessRequired, ensure_amazon_access, goto_amazon, is_amazon_access_url, pending_amazon_access_page,
@@ -457,7 +457,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("items", nargs="+", help="一个或多个 ASIN / 美国站商品链接")
     parser.add_argument("--output-dir", required=True, type=Path, help="本地输出父目录；每次创建独立运行目录")
-    parser.add_argument("--cdp", default=get_cdp_url())
+    parser.add_argument("--cdp")
     parser.add_argument("--download-timeout", type=float, default=180)
     parser.add_argument('--postal-code', default='10001')
     parser.add_argument("--import-file", type=Path, help="只读校验已下载文件，仅支持一个 ASIN，不连接浏览器")
@@ -488,7 +488,7 @@ def main() -> int:
 
         # 使用项目已有本地连接，不依赖 ChatGPT 扩展，不读取凭据，也不关闭用户浏览器。
         with sync_playwright() as runtime:
-            browser = runtime.chromium.connect_over_cdp(args.cdp, timeout=20_000)
+            browser = runtime.chromium.connect_over_cdp(assert_project_browser(args.cdp or get_cdp_url()), timeout=20_000)
             # CDP 连接本身会让 Playwright 接管下载；先立即恢复，避免导航失败时遗留随机命名。
             setup_session = browser.new_browser_cdp_session()
             try:
