@@ -157,3 +157,24 @@ def sort_asins_by_monthly_sales(asins: Iterable[str], products: dict[str, dict[s
         return (value is None, -(value or 0), positions[asin])
 
     return sorted(original, key=key)
+
+
+def deduplicate_competitor_brands(
+    asins: Iterable[str], products: dict[str, dict[str, Any]], *, main_asin: str,
+) -> list[str]:
+    """合并自动名单后同品牌只留最高销量款，主商品始终额外保留。
+
+    品牌代表款已在调用方加入，因此其销量高于同品牌的其它候选。
+    未知品牌不合并，以免把无法确认品牌的不同商品误删。
+    """
+    main_asin = str(main_asin).strip().upper()
+    ordered = sort_asins_by_monthly_sales(asins, products)
+    selected, seen = [], set()
+    for asin in ordered:
+        brand = normalize_brand(_row_value(products.get(asin, {}), "brand", "品牌"))
+        key = brand.casefold() if brand else None
+        if key is None or key not in seen or asin == main_asin:
+            selected.append(asin)
+            if key is not None:
+                seen.add(key)
+    return selected

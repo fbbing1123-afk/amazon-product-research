@@ -11,7 +11,10 @@ from openpyxl.drawing.image import Image as ExcelImage
 from PIL import Image
 
 from select_keyword_asins import review_pages, rank_candidates, read_candidates, select_asins, write_template
-from shared.brand_selection import normalize_brand, select_top_brand_asins, sort_asins_by_monthly_sales
+from shared.brand_selection import (
+    normalize_brand, select_top_brand_asins, sort_asins_by_monthly_sales,
+    deduplicate_competitor_brands,
+)
 
 
 STYLE = {"整体造型": 3, "结构": 1, "布局": 0.5, "安装方式": 0.5,
@@ -171,6 +174,44 @@ class SelectionTests(unittest.TestCase):
             self.assertTrue(changed[0].startswith("xl/worksheets/"))
         with self.assertRaises(ValueError):
             write_template(template, output, selected)
+
+    def test_automatic_list_replaces_same_brand_scored_asin_with_sales_leader(self):
+        rows = [
+            {"asin": "B000000000", "brand": "主商品品牌", "sales": 1, "row": 2},
+            {"asin": "B000000001", "brand": "品牌甲", "sales": 10, "row": 3},
+            {"asin": "B000000002", "brand": "品牌甲", "sales": 1000, "row": 4},
+            {"asin": "B000000003", "brand": "品牌乙", "sales": 500, "row": 5},
+            {"asin": "B000000004", "brand": "品牌丙", "sales": 400, "row": 6},
+            {"asin": "B000000005", "brand": "Generic", "sales": 1200, "row": 7},
+        ]
+        for row in rows:
+            row.update(rank=row['row'] - 1, price=20)
+        result = select_asins(rows, 'B000000000', {
+            'B000000001': FULL, 'B000000003': FULL,
+        }, weights=STYLE)
+        self.assertEqual(result['competitor_asins'], [
+            'B000000005', 'B000000002', 'B000000003', 'B000000000'])
+        self.assertEqual(result['brand_duplicates_removed'], ['B000000001'])
+        self.assertEqual(result['brand_selection']['labels']['B000000002'],
+                         '品牌甲（数量占比第一/月销量占比第二）')
+        # 品牌去重只改变竞品分析，关键词反查继续遵循评分结果。
+        self.assertIn('B000000001', result['keyword_asins'])
+
+    def test_brand_dedup_keeps_main_and_highest_sales_without_combining_unknown_brands(self):
+        products = {
+            'B000000000': {'brand': '品牌甲', 'sales': 50},
+            'B000000001': {'brand': '品牌甲', 'sales': 100},
+            'B000000002': {'brand': '品牌甲', 'sales': 10},
+            'B000000003': {'brand': '品牌乙', 'sales': 20},
+            'B000000004': {'brand': '品牌乙', 'sales': 5},
+            'B000000005': {'brand': None, 'sales': 3},
+            'B000000006': {'brand': '页面未明确品牌', 'sales': None},
+        }
+        self.assertEqual(deduplicate_competitor_brands(products, products, main_asin='B000000000'), [
+            'B000000001', 'B000000000', 'B000000003', 'B000000005', 'B000000006'])
+        products['B000000000']['sales'] = 200
+        self.assertEqual(deduplicate_competitor_brands(products, products, main_asin='B000000000'), [
+            'B000000000', 'B000000003', 'B000000005', 'B000000006'])
 
 
 if __name__ == "__main__":

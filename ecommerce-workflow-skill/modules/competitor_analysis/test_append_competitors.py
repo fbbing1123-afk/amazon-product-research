@@ -119,6 +119,29 @@ class AppendCompetitorsTests(unittest.TestCase):
             append_competitors(occupied,self.output,self.payload,self.analyses[2:])
         self.assertFalse(self.output.exists())
 
+    def test_english_selling_points_are_rejected_before_output(self):
+        original = self.input.read_bytes()
+        for value in ('Stainless steel body', '清理方便\nStainless steel body',
+                      ['清理方便\nStainless steel body'], '', None):
+            with self.subTest(value=value):
+                payload = deepcopy(self.payload)
+                payload['products'][0]['values']['产品卖点'] = value
+                with self.assertRaisesRegex(ValueError, '中文'):
+                    append_competitors(self.input, self.output, payload, self.analyses[2:])
+                self.assertFalse(self.output.exists())
+                self.assertEqual(original, self.input.read_bytes())
+
+    def test_chinese_selling_point_list_preserves_both_items(self):
+        payload = deepcopy(self.payload)
+        payload['products'][0]['values']['产品卖点'] = ['200Wh 电池', 'USB-C接口100W功率']
+        append_competitors(self.input, self.output, payload, self.analyses[2:])
+        book = load_workbook(self.output, rich_text=True)
+        try:
+            self.assertEqual(str(book['示例-竞品分析']['E8'].value),
+                             '200Wh 电池\nUSB-C接口100W功率')
+        finally:
+            book.close()
+
     def test_changed_comment_source_and_existing_output_rejected(self):
         source=Path(self.analyses[2]['source_file'])
         with ZipFile(source,'a') as archive: archive.writestr('changed.txt',b'changed')

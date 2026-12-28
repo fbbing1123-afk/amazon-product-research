@@ -13,6 +13,7 @@ from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.utils import get_column_letter
 from PIL import Image
 from shared.keyword_recovery import keyword_key, read_gaps
+from shared.selling_points import normalize_selling_points, validate_chinese_selling_points
 import xml.etree.ElementTree as ET
 
 
@@ -802,6 +803,11 @@ def validate_competitor_basics(
             selling = text(sheet.cell(selling_row, column).value)
             if not selling:
                 failures.append(f"{asin} 产品卖点为空")
+            else:
+                try:
+                    validate_chinese_selling_points(normalize_selling_points(selling), asin)
+                except ValueError as error:
+                    failures.append(str(error))
         for row in range(comparison_row, evaluation_row):
             if all(sheet.cell(row, column).value in (None, "") for column in columns):
                 continue

@@ -26,7 +26,7 @@ $runtime = Get-Content '.workflow-state/runtime.json' -Raw -Encoding UTF8 | Conv
 准备阶段以 `selection.json` 记录批次，返回 2 时当前 Codex 读 `next-task.json` 继续，不让用户手动执行以下步骤。
 
 1. `product_export` 按待办里的 ASIN 和集合链接获取卖家精灵商品明细。检查实际站点及精确 ASIN，按需分批导出后合并为一张表。用 `run --run-dir 本批目录 --product-export 商品明细.xlsx` 交回。明细多出的商品不加入市场，`missing_details` 中的商品保留并核对必要缺项。
-2. `selection` 按[评分规则](ai_competitor.md)查看本批对照页和缺图清单，补查详情。生成含main、weights、weight_reason、matches的评分JSON。无法比较的有效销量候选在excluded中按ASIN写明原因。按全部已评分商品选前6款，再合并主商品和数量占比前三、月销量占比前三品牌的最高月销量代表ASIN。Generic正常参与，ASIN去重后竞品名单按月销量降序排列。不能在反查9款已满时提前结束评估。用 `run --run-dir 本批目录 --scores 评分.json --product-name 产品简称` 交回。单独的 `product_name` 待办只需传入简称。
+2. `selection` 按[评分规则](ai_competitor.md)查看本批对照页和缺图清单，补查详情。生成含main、weights、weight_reason、matches的评分JSON。无法比较的有效销量候选在excluded中按ASIN写明原因。按全部已评分商品选前6款，再合并主商品和数量占比前三、月销量占比前三品牌的最高月销量代表ASIN。Generic正常参与。合并后同品牌保留最高月销量款，主商品始终保留。如果主商品并非该品牌最高销量款，同时保留这两款，其余同品牌款去除。未知品牌不互相合并，去重后不强行补满六款，最终按月销量降序排列。用户明确指定的名单优先，关键词反查规则保持。不能在反查9款已满时提前结束评估。用 `run --run-dir 本批目录 --scores 评分.json --product-name 产品简称` 交回。单独的 `product_name` 待办只需传入简称。
 3. 核对 `lists.json` 中的市场、反查和竞品名单，确认未将评分作为市场门槛。准备完成后同目录转入 `workflow.json`，继续照下文运行。两份检查点分别记录准备和实际业务进度。
 
 生成数据源时按 ASIN 整行标记。明确指定的主商品用红字、无底色，候选表也用红字。其余商品进入竞品分析用橙底，仅进入拓展流量词用黄底，未入选无底色。未指定主商品时不推断主款。颜色只用于查看，两组名单有交集时仍各自完整执行。

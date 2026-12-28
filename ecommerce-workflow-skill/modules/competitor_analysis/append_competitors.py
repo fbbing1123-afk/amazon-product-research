@@ -34,6 +34,7 @@ from review_research.download_sellersprite_reviews import read_export
 from shared.product_identity import product_asin as asin_from_input, product_url, title_for_site
 from shared.report_site import resolve_report_site
 from shared.cell_image_embedding import embed_final_images
+from shared.selling_points import normalize_selling_points, validate_chinese_selling_points
 
 MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 OFFICE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -204,6 +205,10 @@ def append_competitors(workbook, output, payload, analyses, *, embed=True,site=N
     if len(by_asin) != len(analyses) or set(by_asin) != set(products):
         raise ValueError('必须提供每款新增竞品各一份评价分析，不传原有竞品旧分析')
     for asin, product in products.items():
+        points = normalize_selling_points(product['values'].get('产品卖点'))
+        validate_chinese_selling_points(points, asin)
+        if not points:
+            raise ValueError(f'{asin}缺少中文产品卖点或明确的缺失说明')
         validate_asset(product['main_image'], asin)
         _, by_asin[asin] = verify_analysis(by_asin[asin])
     book = load_workbook(workbook, rich_text=True)
@@ -237,6 +242,8 @@ def append_competitors(workbook, output, payload, analyses, *, embed=True,site=N
         for index, (asin, product) in enumerate(products.items(), first):
             values[f'{get_column_letter(index)}{link_row}'] = product_url(asin,selected_site)
             for label, value in product['values'].items():
+                if label == '产品卖点':
+                    value = '\n'.join(normalize_selling_points(value))
                 if label in ('优点', '缺点', '产品图', '详情页链接', '总结及改进方式'):
                     raise ValueError('图片、评价及总评由来源校验结果生成，不能在values里覆盖')
                 # 不同币种的价格行按现有模板标签定位，不把英镑表当成美元表。

@@ -26,6 +26,7 @@ from competitor_analysis.collect_basic_facts import normalize_value
 from competitor_analysis.collect_product_images import validate_asset
 from competitor_analysis.brand import fill_brand_row, resolve_brand
 from shared.brand_selection import select_top_brand_asins
+from shared.selling_points import normalize_selling_points, validate_chinese_selling_points
 
 
 ASIN_PATTERN = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{10})(?![A-Z0-9])", re.I)
@@ -45,28 +46,6 @@ COMPARABLE_NUMBER_PATTERN = re.compile(
 
 def normalize_text(value: Any) -> str:
     return str(value or "").strip()
-
-
-def validate_chinese_selling_points(points: list[str], asin: str) -> None:
-    """拒绝把未整理的英文Listing原文直接写入最终竞品表。"""
-    invalid = [index for index, point in enumerate(points, 1)
-               if not re.search(r"[\u4e00-\u9fff]", point)]
-    if invalid:
-        numbers = "、".join(str(index) for index in invalid)
-        raise ValueError(f"{asin}的产品卖点必须逐条整理为中文，第{numbers}条不能直接粘贴英文Listing原文")
-
-
-def normalize_selling_points(value: Any) -> list[str]:
-    """把列表或换行文本统一成待写入 Excel 的中文卖点条目。"""
-    if value is None:
-        return []
-    if isinstance(value, str):
-        items = value.splitlines()
-    elif isinstance(value, (list, tuple)):
-        items = value
-    else:
-        items = [value]
-    return [normalize_text(item) for item in items if normalize_text(item)]
 
 
 def find_sheet(workbook, suffix: str):
@@ -552,7 +531,7 @@ def populate(
             competitor.cell(
                 selling_points_row,
                 column,
-                "\n".join(f"{index}. {point}" for index, point in enumerate(points, start=1)) or "/",
+                "\n".join(f"{index}. {point}" for index, point in enumerate(points, start=1)) or "未取得产品卖点资料",
             )
             competitor.cell(
                 selling_points_row,

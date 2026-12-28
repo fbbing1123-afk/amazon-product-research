@@ -256,7 +256,9 @@ class PopulateCompetitorBasicsTests(unittest.TestCase):
             content_path.write_text(
                 __import__("json").dumps(
                     {
-                        "products": {asin: product_payload for asin in asins},
+                        "products": {asin: {**product_payload,
+                                            "selling_points": product_payload["selling_points"] if asin != asins[-1] else []}
+                                     for asin in asins},
                         "comparisons": [
                             {
                                 "label": "容量与续航",
@@ -294,6 +296,7 @@ class PopulateCompetitorBasicsTests(unittest.TestCase):
                 self.assertEqual("容量与续航", worksheet["B10"].value)
                 self.assertEqual("页面未明确说明容量与续航", str(worksheet["H10"].value))
                 self.assertEqual(len(worksheet._images), 6)
+                self.assertEqual(str(worksheet['H5'].value), '未取得产品卖点资料')
                 self.assertEqual(
                     {(image.width, image.height) for image in worksheet._images},
                     {(200, 200)},

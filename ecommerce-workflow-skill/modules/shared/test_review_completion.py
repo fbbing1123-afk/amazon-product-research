@@ -159,8 +159,14 @@ class ReviewCompletionTests(unittest.TestCase):
         book = load_workbook(self.report)
         book.create_sheet('测试-市场调研')['A3'] = 'B011111111'
         source = book.create_sheet('商品-数据源')
-        source.append(['ASIN'])
-        source.append([self.asins[0]])
+        source.append(['ASIN', '图片'])
+        source.append([self.asins[0], None])
+        # 使用真实图片通过前置门禁，让此例实际走到全图嵌入和来源复验。
+        from openpyxl.drawing.image import Image as ExcelImage
+        from PIL import Image as PillowImage
+        picture = self.root / 'source-product.png'
+        PillowImage.new('RGB', (40, 40), 'blue').save(picture)
+        source.add_image(ExcelImage(str(picture)), 'B2')
         book.save(self.report)
         book.close()
         files = []
@@ -170,9 +176,7 @@ class ReviewCompletionTests(unittest.TestCase):
             files.append(str(path))
         flow = new_run(self.report, self.root/'batch')
         snapshot = flow.state['snapshot']
-        # 此例只验证评价编排，商品图片门禁由独立source_images测试覆盖。
-        with patch('shared.source_images.validate_source_images'), \
-             patch('shared.quality_gates.validate_keyword_research'), \
+        with patch('shared.quality_gates.validate_keyword_research'), \
              patch('shared.quality_gates.validate_category_layout'), \
              patch('shared.quality_gates.validate_category_research'), \
              patch('shared.quality_gates.validate_overview_charts'), \

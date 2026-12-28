@@ -16,7 +16,7 @@ from openpyxl import load_workbook
 from PIL import Image, ImageDraw, ImageOps
 
 from append_main_product import set_cell, worksheet
-from shared.brand_selection import select_top_brand_asins, sort_asins_by_monthly_sales
+from shared.brand_selection import select_top_brand_asins, deduplicate_competitor_brands
 from shared.source_images import scan_source_images
 from keyword_backfill.seller_sprite_keyword_tool import inspect_template, unique_asins
 
@@ -209,10 +209,12 @@ def select_asins(rows, main, matches, count=9, *, weights, weight_reason=None):
         *ranked[:6],
         *brand_selection["asins"],
     ]))
-    product_sales = {row["asin"]: {"月销量": row.get("sales")} for row in rows}
-    competitor_asins = sort_asins_by_monthly_sales(competitor_candidates, product_sales)
+    products = {row["asin"]: row for row in rows}
+    competitor_asins = deduplicate_competitor_brands(
+        competitor_candidates, products, main_asin=primary["asin"])
     return {"main": primary["asin"], "keyword_asins": selected, "shortfall": count + 1 - len(selected),
             "competitor_asins": competitor_asins,
+            "brand_duplicates_removed": [asin for asin in competitor_candidates if asin not in competitor_asins],
             "brand_selection": brand_selection,
             "weights": weights, "dimension_weights": dimension_weights, "weight_reason": weight_reason,
             "first_round_score": FIRST_ROUND_SCORE, "fallback_asins": fallback, "decisions": decisions}
