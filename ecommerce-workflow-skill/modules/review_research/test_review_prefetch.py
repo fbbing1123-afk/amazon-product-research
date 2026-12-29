@@ -10,13 +10,65 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from review_research.prefetch_sellersprite_reviews import DownloadRouter, save_export, prefetch_one
 from scripts.run_review_prefetch import overlap_evidence, execute
-from review_research.download_sellersprite_reviews import NeedsUserAction
+from review_research.download_sellersprite_reviews import NeedsUserAction, NamedDownload
 
 
 class RouterTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         # 调度测试只连接假浏览器，真实身份门禁由独立测试覆盖。
         self.enterContext(patch('scripts.run_review_prefetch.assert_project_browser', side_effect=lambda endpoint: endpoint))
+
+    async def test_explicit_plugin_failure_returns_without_waiting_or_reclicking(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = Mock(url='https://www.amazon.com/dp/B012345678', bring_to_front=AsyncMock(),
+                        is_closed=Mock(return_value=False), close=AsyncMock())
+            page.get_by_role.return_value = Mock(is_checked=AsyncMock(return_value=True))
+            page.get_by_text.return_value = Mock(wait_for=AsyncMock())
+            button = Mock(wait_for=AsyncMock(), count=AsyncMock(return_value=1), hover=AsyncMock(), click=AsyncMock())
+            panel = Mock(get_by_text=Mock(return_value=button), inner_text=AsyncMock(return_value='评论收集失败，请稍后重试'))
+            tracker = NamedDownload(page,Path(folder))
+            blocked = asyncio.Event()
+            module = 'review_research.prefetch_sellersprite_reviews.'
+            with patch(module+'check_product', AsyncMock(return_value=panel)), patch(
+                    module+'sellersprite_plugin_login_required_async', AsyncMock(return_value=False)), patch(
+                    module+'capture_failure_async',AsyncMock(return_value=None)), patch(
+                    module+'asyncio.sleep',AsyncMock()) as sleep:
+                result = await prefetch_one(Mock(pages=[]),Mock(register=AsyncMock(return_value=tracker)),
+                                            'B012345678',Path(folder),asyncio.Lock(),asyncio.Event(),blocked,Mock(),page=page)
+            self.assertEqual(result['status'],'failed')
+            self.assertIn('明确提示',result['error'])
+            self.assertTrue(blocked.is_set())
+            sleep.assert_not_awaited()
+            button.click.assert_awaited_once()
+            page.close.assert_not_awaited()
+
+    async def test_stalled_background_export_is_woken_once_without_refresh_or_reexport(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = Mock(url='https://www.amazon.com/dp/B012345678', bring_to_front=AsyncMock(),
+                        is_closed=Mock(return_value=False), close=AsyncMock(), reload=AsyncMock())
+            page.get_by_role.return_value = Mock(is_checked=AsyncMock(return_value=True))
+            page.get_by_text.return_value = Mock(wait_for=AsyncMock())
+            button = Mock(wait_for=AsyncMock(), count=AsyncMock(return_value=1), hover=AsyncMock(), click=AsyncMock())
+            clock = Mock(return_value=100)
+            async def text(**kwargs):
+                clock.return_value = 170
+                return '等待原评论文件'
+            panel = Mock(get_by_text=Mock(return_value=button),inner_text=AsyncMock(side_effect=text))
+            tracker = NamedDownload(page,Path(folder))
+            tracker.completed_path = Mock(return_value=Path(folder)/'original.xlsx')
+            async def complete(*args):
+                tracker.state = 'completed'
+            module = 'review_research.prefetch_sellersprite_reviews.'
+            with patch(module+'time.monotonic',clock), patch(module+'check_product',AsyncMock(return_value=panel)), patch(
+                    module+'sellersprite_plugin_login_required_async',AsyncMock(return_value=False)), patch(
+                    module+'asyncio.sleep',AsyncMock(side_effect=complete)), patch(
+                    module+'save_export',AsyncMock(return_value={'status':'downloaded','review_count':1})):
+                result = await prefetch_one(Mock(pages=[]),Mock(register=AsyncMock(return_value=tracker)),
+                                            'B012345678',Path(folder),asyncio.Lock(),asyncio.Event(),asyncio.Event(),Mock(),page=page)
+            self.assertEqual(result['status'],'downloaded')
+            self.assertEqual(page.bring_to_front.await_count,2)
+            button.click.assert_awaited_once()
+            page.reload.assert_not_awaited()
 
     async def test_no_download_entry_counts_as_completed_and_keeps_basics(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -301,7 +353,7 @@ class BoundedPrefetchTests(unittest.IsolatedAsyncioTestCase):
             router = AsyncMock()
             router.__aenter__.return_value = router
             async def register(page, asin):
-                tracker = Mock(state='inProgress', error=None, started=False,
+                tracker = Mock(state='inProgress', error=None, started=False, last_progress_at=None, guid=None,
                                completed_path=Mock(return_value=root/(asin+'.xlsx')))
                 trackers[asin] = tracker
                 return tracker

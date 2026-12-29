@@ -346,6 +346,7 @@ def run_keyword_research_step(*, current_workbook: Path, name: str, output_dir: 
             debugger_address=args.keyword_backfill_debugger_address,
             site=workflow_site,
             brand_words=args.keyword_backfill_brand_word,
+            export_checkpoint=args.keyword_backfill_export_checkpoint,
         )
     )
     results.update(
@@ -389,6 +390,7 @@ def _main(power_hold_stack: ExitStack) -> int:
     )
     parser.add_argument("--amazon-postal-code", help="Override the marketplace default Amazon delivery postal code")
     parser.add_argument("--keyword-backfill-export-file", help="Existing SellerSprite expand-keywords export .xlsx")
+    parser.add_argument("--keyword-backfill-export-checkpoint", type=Path, help="本批关键词导出任务记录，重试时复用原任务")
     parser.add_argument("--keyword-backfill-skip-browser", action="store_true", help="Skip SellerSprite browser automation and process --keyword-backfill-export-file")
     parser.add_argument("--keyword-backfill-excel-writer", default="openpyxl", choices=("openpyxl", "excel_com"), help="Workbook writer for keyword backfill")
     parser.add_argument("--keyword-backfill-debugger-address", default=get_debugger_address(), help="Edge/Chrome CDP debugger address for keyword backfill")
@@ -529,6 +531,7 @@ def _main(power_hold_stack: ExitStack) -> int:
                     debugger_address=args.keyword_backfill_debugger_address,
                     site=workflow_site,
                     brand_words=args.keyword_backfill_brand_word,
+                    export_checkpoint=args.keyword_backfill_export_checkpoint,
                 )
             )
             current_workbook = results["current_workbook"]

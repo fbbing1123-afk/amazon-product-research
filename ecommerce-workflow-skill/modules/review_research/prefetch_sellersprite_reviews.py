@@ -11,11 +11,12 @@ from shared.amazon_access import (
     AmazonAccessRequired, ensure_amazon_access_async, goto_amazon_async, is_amazon_access_url, pending_amazon_access_page,
 )
 from shared.sellersprite_plugin_login import (
-    LOGIN_PROMPT, ensure_sellersprite_plugin_login_async, sellersprite_plugin_login_required_async,
+    ensure_sellersprite_plugin_login_async, sellersprite_plugin_login_required_async,
 )
 
 from review_research.download_sellersprite_reviews import (
     DownloadDiagnostics, NamedDownload, NeedsUserAction, PANEL, export_status, now_iso, read_export, write_json,
+    check_review_export_failure, review_progress_text,
 )
 from shared.product_identity import product_asin as asin_from_input, product_url, site_from_product_url
 from shared.marketplaces import amazon_postal_code_matches
@@ -197,6 +198,7 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
         # 下载/翻译期间释放前台操作锁；截图可以使用其它页，当前商品页保留。
         deadline, last_progress, last_heartbeat = began + timeout, '', began
         last_activity = began
+        foreground_checked = False
         while tracker.state != 'completed':
             if is_amazon_access_url(page.url):
                 async with ui_lock:
@@ -213,12 +215,10 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
             requires_login = False
             try:
                 text = await panel.inner_text(timeout=2000)
-                if '评论收集失败' in text and re.search(r'需要登录\s*(?:亚马逊|Amazon)', text, re.I):
-                    raise NeedsUserAction('评论导出提示需要Amazon买家登录，插件本身仍正常；保留原页后恢复')
-                requires_login = bool(LOGIN_PROMPT.search(text)) or await sellersprite_plugin_login_required_async(page, PANEL)
-                progress = re.search(r'下载中\s*\.{0,3}\s*\d+%', text)
-                if progress and progress[0] != last_progress:
-                    last_progress = progress[0]
+                requires_login = await sellersprite_plugin_login_required_async(page, PANEL)
+                progress = review_progress_text(text)
+                if progress and progress != last_progress:
+                    last_progress = progress
                     last_activity = time.monotonic()
                     log('review_progress', asin=asin, progress=last_progress)
             except NeedsUserAction:
@@ -226,12 +226,24 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
             except Exception:
                 # 后台页偶发DOM超时不能冒充下载失败，以浏览器下载事件为准。
                 pass
+            if tracker.state == 'completed':
+                break
+            check_review_export_failure(text)
+            if tracker.last_progress_at is not None:
+                last_activity = max(last_activity, tracker.last_progress_at)
             if requires_login:
                 # 登录恢复必须使用原UI锁；失败向外传递，不能被后台DOM容错吞掉。
                 async with ui_lock:
+                    # 等待操作锁期间其它任务可能已恢复账号，重新核验可见状态再处理。
+                    if await sellersprite_plugin_login_required_async(page, PANEL):
+                        panel = await check_product(page, asin, postal_code, log=log, site=site)
+                        log('review_plugin_login_resumed', asin=asin)
+            if not foreground_checked and time.monotonic() - last_activity >= 60:
+                async with ui_lock:
+                    await page.bring_to_front()
                     panel = await check_product(page, asin, postal_code, log=log, site=site)
-                last_activity = time.monotonic()
-                log('review_plugin_login_resumed', asin=asin)
+                foreground_checked = True
+                log('review_stall_probe', asin=asin, has_download_event=tracker.guid is not None)
             if time.monotonic() - last_activity >= min(180, timeout):
                 raise TimeoutError(f'评论下载连续{min(180,timeout):g}秒无新进度，保留页面及已成功项')
             if time.monotonic() - last_heartbeat >= 20:

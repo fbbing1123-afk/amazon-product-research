@@ -181,7 +181,8 @@ def prepare_evidence(workbook, *, as_of, report_manifest=None):
                 if re.match(r'^\s*2\.', str(name or '')):
                     break
                 if name:
-                    keywords.append({'keyword': str(name).splitlines()[0], 'season': sheet.cell(row, 5).value,
+                    keywords.append({'keyword': str(name).splitlines()[0], 'display_text': str(name),
+                                     'season': sheet.cell(row, 5).value,
                                      'off_season_search': sheet.cell(row, 7).value,
                                      'peak_search': sheet.cell(row, 8).value, 'weekly_bid': sheet.cell(row, 9).value})
         sources['source.keywords'] = {'status': 'available' if keywords else 'unavailable', 'rows': keywords}
@@ -206,7 +207,8 @@ def prepare_evidence(workbook, *, as_of, report_manifest=None):
     packet = {'schema_version': 1, 'workbook_sha256': file_sha(workbook), 'sheet': sheet.title,
               'as_of': as_of, 'layout': layout, 'sources': sources,
               'instructions': '由AI逐项阅读本批证据后写七项结论；源表和网页报告样本分开。不得用源表统计冒充报告图数据，不作销量因果或利润保证。结论正文只写数据表现、市场判断和选品建议，不写卖家精灵、报告样本、报告图表、截图或其它来源名称；来源只放在evidence字段。缺证据明确写数据暂缺、无法判断，不能留空。'
-                              '站点识别、模板默认美国站表头与正常币种适配属于内部处理，正文直接使用正确币种，不写模板旧标签或是否换汇等处理说明；只在未解决的真实币种冲突影响判断时说明影响。'}
+                              '站点识别、模板默认美国站表头与正常币种适配属于内部处理，正文直接使用正确币种，不写模板旧标签或是否换汇等处理说明；只在未解决的真实币种冲突影响判断时说明影响。'
+                              '结合主商品用途核对 source.keywords 的 display_text 中英文含义，发现机器误译时先定点修正中文译名并重新准备证据，保留英文搜索词及超链接。'}
     packet['packet_digest'] = digest(packet)
     return packet
 

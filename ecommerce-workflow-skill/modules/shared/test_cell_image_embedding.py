@@ -109,6 +109,35 @@ class EmbeddingTests(unittest.TestCase):
             for part in before.namelist():
                 self.assertEqual(before.read(part),after.read(part),part)
 
+    def test_prefixed_worksheet_without_default_namespace_keeps_readable_formulas(self):
+        source = self.fixture()
+        prefixed = self.root/'prefixed.xlsx'
+        with ZipFile(source) as original, ZipFile(prefixed,'w') as target:
+            for entry in original.infolist():
+                payload = original.read(entry.filename)
+                if entry.filename == 'xl/worksheets/sheet1.xml':
+                    document = minidom.parseString(payload)
+                    for node in list(document.getElementsByTagNameNS(MAIN,'*')):
+                        document.renameNode(node,MAIN,'s:'+node.localName)
+                    document.documentElement.removeAttribute('xmlns')
+                    document.documentElement.setAttribute('xmlns:s',MAIN)
+                    payload = document.toxml(encoding='utf-8')
+                target.writestr(entry,payload)
+        output = self.root/'prefixed-embedded.xlsx'
+        result = embed_final_images(prefixed,output)
+        self.assertEqual(result['embedded'],2)
+        book = load_workbook(output)
+        try:
+            for address in ('B2','C3'):
+                self.assertTrue(book.active[address].value.startswith('=_xlfn.DISPIMG('))
+            self.assertEqual(book.active['A1'].value,'保留原文')
+        finally:
+            book.close()
+        with ZipFile(output) as archive:
+            doc = minidom.parseString(archive.read('xl/worksheets/sheet1.xml'))
+            self.assertEqual(len(_all(doc,MAIN,'f')),2)
+            self.assertEqual(len(doc.getElementsByTagName('f')),0)
+
     def test_native_chart_is_preserved(self):
         source = self.fixture(chart=True)
         output = self.root/'chart.xlsx'

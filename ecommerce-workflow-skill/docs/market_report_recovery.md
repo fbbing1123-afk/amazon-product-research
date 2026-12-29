@@ -16,10 +16,10 @@
 在项目专用浏览器中执行：
 
 1. 打开本批 Amazon 集合结果页，确认目标 URL 和项目浏览器端口来自 `browser-config.json`。
-2. 点击顶部插件标签“市场分析”，不使用结果商品卡片里的同名文本。
+2. 先检查当前集合的已生成报告入口，有可见入口时直接复用。未生成时点击顶部插件标签“市场分析”。
 3. 如果面板提示样本不足且显示“加载”，点击面板内的“加载”，等待生成状态结束。
-4. 看到“市场分析报告已生成”后，只在 `#content-ext-main` 弹窗容器内定位可见的“立即查看”，不能按全页文本点击隐藏按钮。
-5. 等待真实报告 URL：`https://www.sellersprite.com/v3/custom-market-research/<数字>/<数字>`。
+4. 生成后先检查 `#content-ext-main` 弹窗，再检查 `#seller-sprite-extension-list-market-analysis-alert` 横幅，使用容器内可见的“立即查看”。弹窗隐藏时继续检查横幅。
+5. 核对真实报告 URL 符合 `https://www.sellersprite.com/v3/custom-market-research/<数字>/<数字>`，只接收本次点击新建或导航到的报告页。已有报告页需由当前入口的明确链接证明归属，不能直接选择浏览器中的第一个历史报告。
 6. 进入报告页后先关闭可见推广弹窗，再分别定位“评分数分布”“评分值分布”“价格分布”标题及其唯一 `canvas`。
 7. 每张图必须读取报告页的“样本商品数”，截图后检查画布尺寸和文件大小，全部成功后才写入 `manifest.json`。
 8. `insert_sellersprite_screenshots.py` 只替换本入口创建的三张图；随后重新 `prepare` 市场证据、更新七处结论，再运行 `quality_gates.py --step market_narrative`。
@@ -41,7 +41,7 @@ node modules/product_research/scripts/chart-runtime/run_sellersprite_market_repo
 ## 失败恢复原则
 
 - 生成状态未结束：继续等待，不重复点击“生成报告”。
-- 已生成但没有报告页：重新检查弹窗内的可见“立即查看”，不能直接判定平台没有报告。
+- 已生成但没有报告页时，检查弹窗和当前集合横幅内的可见“立即查看”，保留原报告生成结果。
 - 报告 URL 已存在：优先复用该报告并核对集合 ASIN 和样本数，不能因为一次 HTTP 失败就另造报告。
 - 图表缺样本数、画布为空或截图异常：保留现场并重试取证；不把 `--`、空白图或旧图写入最终表。
 - 只有确认登录、验证码、权限或必需输入确实需要用户本人完成时，才请求用户操作。

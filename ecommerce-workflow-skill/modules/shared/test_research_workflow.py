@@ -51,6 +51,14 @@ class ResearchWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '批次已存在'):
             new_run(self.source, self.directory)
 
+    def test_keyword_retry_keeps_export_task_record_outside_attempt_directory(self):
+        flow = new_run(self.source,self.directory,'keywords')
+        for attempt in ('attempt-001','attempt-002'):
+            recipe = flow.defaults('keyword_research',self.directory/'keyword_research'/attempt)
+            argv = recipe['commands'][0]['argv']
+            index = argv.index('--keyword-backfill-export-checkpoint')
+            self.assertEqual(argv[index+1],str(self.directory/'keyword-export-task.json'))
+
     def test_missing_ai_task_stays_incomplete_and_forbids_skipping(self):
         flow = new_run(self.source, self.directory)
         with patch('shared.source_images.validate_source_images'):

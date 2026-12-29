@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import io
+import hashlib
 import json
 import re
 import shutil
@@ -30,6 +32,7 @@ from shared.browser_runtime import assert_project_browser, get_cdp_url
 from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_page
 from shared.worksheet_rows import insert_rows_preserving_merges
 from shared.marketplaces import ensure_sellersprite_site, get_marketplace, normalize_site_code
+from shared.paths import filesystem_path
 
 
 ASIN_RE = re.compile(r"^[A-Z0-9]{10}$", re.IGNORECASE)
@@ -38,6 +41,7 @@ EXPORT_RE = re.compile(
     r"ExpandKeywords-(?P<site>[A-Z]{2})-(?P<first_asin>[A-Z0-9]{10})-batch\((?P<count>\d+)\)-",
     re.IGNORECASE,
 )
+EXPORT_ID_RE = re.compile(r'ExpandKeywords-[A-Z]{2}-[A-Z0-9]{10}-batch\(\d+\)-\d{6}-\d+', re.I)
 KEYWORD_LINK_FONT = Font(name="宋体", sz=11, color="0000FF", underline="single")
 CDP_CONNECT_TIMEOUT_MS = 20_000
 PAGE_PROBE_TIMEOUT_MS = 2_000
@@ -278,6 +282,7 @@ def build_keyword_rows(
         translation = normalize_text(row[translation_idx] if translation_idx is not None and translation_idx < len(row) else "")
         # 卖家精灵在部分 Amazon Choice 词后追加 AC 标记，它不是搜索词正文。
         keyword = re.sub(r"\s+AC\s*$", "", keyword, flags=re.IGNORECASE).strip()
+        translation = contextual_keyword_translation(keyword, translation)
         keyword_key = keyword.lower()
         related_products = parse_number(row[related_idx] if related_idx < len(row) else None)
         monthly_searches = parse_number(row[search_idx] if search_idx < len(row) else None)
@@ -300,6 +305,26 @@ def build_keyword_rows(
             )
         )
     return result
+
+
+def contextual_keyword_translation(keyword: str, translation: str) -> str:
+    """按明确的宠物用品短语纠正误译，其它词沿用来源译文供 AI 核对。"""
+    key = re.sub(r'\s+', ' ', keyword.lower()).strip()
+    known = {
+        'litter box enclosure': '猫砂盆围挡/柜体',
+        'cat litter box enclosure': '猫砂盆围挡/柜体',
+        'litter box cover': '猫砂盆罩',
+        'litter box shield': '猫砂盆挡尿板',
+        'litter box splash guard': '猫砂盆防溅挡板',
+        'cat litter box splash guard': '猫砂盆防溅挡板',
+        'litter box wall protector': '猫砂盆墙面防护板',
+        'litter box guard': '猫砂盆围挡',
+    }
+    if key in known:
+        return known[key]
+    if re.search(r'\blitter\s+box\b', key):
+        return re.sub(r'垃圾箱|垃圾盒|垃圾桶|猫砂盒', '猫砂盆', translation)
+    return translation
 
 
 def normalize_brand_text(value: Any) -> str:
@@ -520,7 +545,7 @@ def run_browser_flow(config: dict[str, Any], info: TemplateInfo) -> Path:
     if not expand_url or "请粘贴" in expand_url or not exports_url or "请粘贴" in exports_url:
         raise ValueError("请先在配置文件里填写 expand_keywords_url 和 my_exports_url")
 
-    download_dir = Path(config["download_dir"]).expanduser().resolve()
+    download_dir = filesystem_path(config["download_dir"])
     download_dir.mkdir(parents=True, exist_ok=True)
 
     debugger_address = normalize_text(config.get("browser", {}).get("debugger_address")) or get_cdp_url()
@@ -530,6 +555,15 @@ def run_browser_flow(config: dict[str, Any], info: TemplateInfo) -> Path:
     site = normalize_site_code(config.get("site", "US"))
     pattern = target_export_pattern(info.asins, site)
     asin_text = "\n".join(info.asins)
+    task_path = filesystem_path(config.get('export_checkpoint') or download_dir / 'export-task.json')
+    binding = {'site': site, 'asins': info.asins,
+               'input_sha256': hashlib.sha256(Path(config['template_path']).read_bytes()).hexdigest()}
+    task = read_export_task(task_path, binding)
+    if task and task.get('status') == 'downloaded':
+        saved = filesystem_path(task['downloaded_file'])
+        if not saved.is_file() or hashlib.sha256(saved.read_bytes()).hexdigest() != task.get('downloaded_sha256'):
+            raise ValueError('本批已完成的关键词导出文件变化或缺失，请先核对原文件')
+        return saved
 
     with sync_playwright() as p:
         try:
@@ -568,60 +602,109 @@ def run_browser_flow(config: dict[str, Any], info: TemplateInfo) -> Path:
                 pass
         print("SellerSprite checking login state", flush=True)
         ensure_sellersprite_logged_in(page, expand_url)
-        # 先完成登录态恢复，再进入工具页，规避登录按钮触发刷新时的上下文失效。
-        print("SellerSprite opening keyword tool", flush=True)
-        navigate_sellersprite_tool(page, expand_url, "拓展流量词")
-        print(f"SellerSprite switching site to {site}", flush=True)
-        site_state = ensure_sellersprite_site(page, site)
-        print(f"SellerSprite site: {site_state['site']} ({site_state['status']})")
-        if dismiss_sellersprite_promotions(page):
-            print("SellerSprite promotional dialog dismissed", flush=True)
-        page.locator("input, textarea").first.wait_for(timeout=60_000)
-
-        fields = page.locator("input, textarea")
-        input_box = fields.nth(2) if fields.count() >= 3 else page.locator("input[placeholder*=ASIN], textarea[placeholder*=ASIN]").first
-        print(f"SellerSprite filling {len(info.asins)} ASINs", flush=True)
-        input_box.click()
-        input_box.fill(asin_text, timeout=30_000)
-        page.keyboard.press("Tab")
-        page.wait_for_timeout(1000)
-
-        print("SellerSprite submitting keyword query", flush=True)
-        page.locator("button.el-button--primary", has_text="立即查询").last.click(timeout=10_000)
-        current_variant = page.locator("button", has_text="用当前变体拓词").last
-        print("SellerSprite selecting current variants", flush=True)
-        current_variant.click(timeout=60_000)
-        result_count = wait_for_keyword_results_ready(page, timeout=120)
-        print(f"SellerSprite keyword results ready: {result_count}", flush=True)
-
-        page.get_by_text("月搜索量").first.wait_for(timeout=90_000)
-        export_button = page.locator("button", has_text=re.compile(r"^\s*导出\s*$")).last
-        wait_for_enabled_locator(export_button, timeout=90)
-        export_button.scroll_into_view_if_needed()
-        export_button.click(timeout=30_000)
-        page.wait_for_timeout(3000)
-
-        body_text = page.locator("body").inner_text(timeout=15_000)
-        if "免费用户" in body_text and "升级套餐" in body_text:
-            raise PermissionError("当前卖家精灵账号是免费用户，页面提示升级套餐后才可导出。")
-
-        navigate_sellersprite_exports(page, exports_url)
-        download_url = wait_for_export_ready_playwright(page, pattern)
-        downloaded = download_export_file(download_url, download_dir)
+        if task is not None:
+            # 点击是否成功不明时也只检查原导出列表，不能再次消耗导出次数。
+            print('SellerSprite resuming existing keyword export', flush=True)
+            navigate_sellersprite_exports(page, exports_url)
+        else:
+            navigate_sellersprite_exports(page, exports_url)
+            previous = export_names_on_page(page, pattern)
+            task = {**binding, 'previous_exports': previous, 'status': 'prepared'}
+            submit_keyword_export(page, expand_url, site, asin_text, info, task_path, task)
+            navigate_sellersprite_exports(page, exports_url)
+        download_url = task.get('download_url') or wait_for_export_ready_playwright(
+            page, pattern, excluded_exports=task.get('previous_exports', []))
+        if not pattern.search(unquote(download_url)):
+            raise ValueError('关键词导出任务记录与本批 ASIN 不一致')
+        task.update(status='ready', download_url=download_url)
+        save_export_task(task_path, task)
+        downloaded = download_export_file(download_url, download_dir, request_context=context.request)
+        with ZipFile(downloaded) as archive:
+            if archive.testzip() or 'xl/workbook.xml' not in archive.namelist():
+                raise ValueError('关键词导出文件未通过 Excel 完整性检查，保留任务页')
+        task.update(status='downloaded', downloaded_file=str(downloaded),
+                    downloaded_sha256=hashlib.sha256(downloaded.read_bytes()).hexdigest())
+        save_export_task(task_path, task)
         if storage_state:
             try:
                 Path(storage_state).expanduser().parent.mkdir(parents=True, exist_ok=True)
                 context.storage_state(path=str(Path(storage_state).expanduser()))
             except Exception:
                 pass
-        # 先确认实际Excel完整落盘，再清理本次新建任务页；复用的原有页不关闭。
-        with ZipFile(downloaded) as archive:
-            if archive.testzip() or 'xl/workbook.xml' not in archive.namelist():
-                raise ValueError('关键词导出文件未通过Excel完整性检查，保留任务页')
         complete_task_page(page)
         close_completed_task_page(page)
-        # CDP仅断开客户端连接，不关闭项目浏览器。
         return downloaded
+
+
+def read_export_task(path: Path, binding: dict) -> dict | None:
+    if not path.exists():
+        return None
+    task = json.loads(path.read_text(encoding='utf-8-sig'))
+    if any(task.get(key) != value for key, value in binding.items()):
+        raise ValueError('关键词导出任务记录属于其它输入，请使用独立批次目录')
+    return task
+
+
+def save_export_task(path: Path, task: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix('.tmp')
+    temporary.write_text(json.dumps(task, ensure_ascii=False, indent=2), encoding='utf-8')
+    temporary.replace(path)
+
+
+def export_names_on_page(page, pattern) -> list[str]:
+    names = set()
+    rows = page.locator('tr, .el-table__row')
+    for index in range(rows.count()):
+        for match in EXPORT_ID_RE.finditer(rows.nth(index).inner_text(timeout=3000)):
+            if pattern.search(match[0]):
+                names.add(match[0].lower())
+    return sorted(names)
+
+
+def submit_keyword_export(page, expand_url, site, asin_text, info, task_path, task):
+    """新批次只提交一次，点击前落盘以保护响应不明时的续跑。"""
+    # 先完成登录态恢复，再进入工具页，规避登录按钮触发刷新时的上下文失效。
+    print("SellerSprite opening keyword tool", flush=True)
+    navigate_sellersprite_tool(page, expand_url, "拓展流量词")
+    print(f"SellerSprite switching site to {site}", flush=True)
+    site_state = ensure_sellersprite_site(page, site)
+    print(f"SellerSprite site: {site_state['site']} ({site_state['status']})")
+    if dismiss_sellersprite_promotions(page):
+        print("SellerSprite promotional dialog dismissed", flush=True)
+    page.locator("input, textarea").first.wait_for(timeout=60_000)
+
+    fields = page.locator("input, textarea")
+    input_box = fields.nth(2) if fields.count() >= 3 else page.locator("input[placeholder*=ASIN], textarea[placeholder*=ASIN]").first
+    print(f"SellerSprite filling {len(info.asins)} ASINs", flush=True)
+    input_box.click()
+    input_box.fill(asin_text, timeout=30_000)
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(1000)
+
+    print("SellerSprite submitting keyword query", flush=True)
+    page.locator("button.el-button--primary", has_text="立即查询").last.click(timeout=10_000)
+    current_variant = page.locator("button", has_text="用当前变体拓词").last
+    print("SellerSprite selecting current variants", flush=True)
+    current_variant.click(timeout=60_000)
+    result_count = wait_for_keyword_results_ready(page, timeout=120)
+    print(f"SellerSprite keyword results ready: {result_count}", flush=True)
+
+    page.get_by_text("月搜索量").first.wait_for(timeout=90_000)
+    export_button = page.locator("button", has_text=re.compile(r"^\s*导出\s*$")).last
+    wait_for_enabled_locator(export_button, timeout=90)
+    export_button.scroll_into_view_if_needed()
+    task.update(status='submission_started')
+    save_export_task(task_path, task)
+    export_button.click(timeout=30_000)
+    task.update(status='submitted')
+    save_export_task(task_path, task)
+    page.wait_for_timeout(3000)
+
+    body_text = page.locator("body").inner_text(timeout=15_000)
+    if "免费用户" in body_text and "升级套餐" in body_text:
+        raise PermissionError("当前卖家精灵账号是免费用户，页面提示升级套餐后才可导出。")
+
 
 
 def sellersprite_ready(page: Any) -> bool:
@@ -993,14 +1076,14 @@ def wait_for_keyword_results_ready(page: Any, timeout: int = 120) -> int:
     raise TimeoutError(f"等待卖家精灵关键词结果加载超时: {last_state}")
 
 
-def wait_for_export_ready_playwright(page: Any, pattern: re.Pattern[str], timeout: int = 600) -> str:
+def wait_for_export_ready_playwright(page: Any, pattern: re.Pattern[str], timeout: int = 600, *, excluded_exports=()) -> str:
     deadline = time.time() + timeout
     poll_count = 0
     last_status = ""
     while time.time() < deadline:
         poll_count += 1
         page.wait_for_timeout(5000)
-        href = find_matching_download_url(page, pattern)
+        href = find_matching_download_url(page, pattern, excluded_exports=excluded_exports)
         if href:
             print(f"导出任务已完成，发现下载链接（第 {poll_count} 次检查）", flush=True)
             return href
@@ -1014,6 +1097,9 @@ def wait_for_export_ready_playwright(page: Any, pattern: re.Pattern[str], timeou
             except Exception:
                 continue
             if not pattern.search(row_text):
+                continue
+            identity = EXPORT_ID_RE.search(row_text)
+            if identity and identity[0].lower() in excluded_exports:
                 continue
             matched_status = re.sub(r"\s+", " ", row_text).strip()[:180]
             if "已完成" in row_text:
@@ -1034,13 +1120,16 @@ def wait_for_export_ready_playwright(page: Any, pattern: re.Pattern[str], timeou
     raise TimeoutError("我的导出页面没有等到目标任务变成“已完成”")
 
 
-def find_matching_download_url(page: Any, pattern: re.Pattern[str]) -> str | None:
+def find_matching_download_url(page: Any, pattern: re.Pattern[str], *, excluded_exports=()) -> str | None:
     urls: list[str] = []
     # 新版下载链接可能不再带download-excel类，仍须精确匹配本批导出文件名。
     for locator, attr in ((page.locator("input[data-item-url]"), "data-item-url"), (page.locator("a[href]"), "href")):
         for index in range(locator.count()):
             href = first_attribute(locator.nth(index), attr)
             if href and pattern.search(unquote(href)):
+                identity = EXPORT_ID_RE.search(unquote(href))
+                if identity and identity[0].lower() in excluded_exports:
+                    continue
                 urls.append(href)
     return urls[0] if urls else None
 
@@ -1054,15 +1143,39 @@ def first_attribute(locator: Any, name: str) -> str | None:
         return None
 
 
-def download_export_file(url: str, download_dir: Path) -> Path:
+def download_export_file(url: str, download_dir: Path, *, request_context=None) -> Path:
+    download_dir = filesystem_path(download_dir)
     download_dir.mkdir(parents=True, exist_ok=True)
     filename = Path(unquote(urlparse(url).path)).name
-    if not filename:
-        raise ValueError(f"无法从下载链接解析文件名：{url}")
-    output = download_dir / filename
-    request = Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urlopen(request, timeout=120) as response:
-        output.write_bytes(response.read())
+    if not filename or '\\' in filename or ':' in filename or not filename.lower().endswith('.xlsx'):
+        raise ValueError('下载链接没有有效的 Excel 文件名')
+    output = filesystem_path(download_dir / filename)
+    if output.exists():
+        raise FileExistsError(f'下载目标已存在，保留原文件：{output}')
+    if request_context is not None:
+        # 沿用已核验项目浏览器的请求上下文，避免网页已登录而独立请求失去授权。
+        response = request_context.get(url, timeout=120_000)
+        try:
+            if not response.ok:
+                raise RuntimeError(f'关键词原导出文件下载失败，HTTP {response.status}')
+            payload = response.body()
+        finally:
+            response.dispose()
+    else:
+        request = Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urlopen(request, timeout=120) as response:
+            payload = response.read()
+    # 先校验完整工作簿，再原子发布，失败时不留下零字节或半个 Excel。
+    with ZipFile(io.BytesIO(payload)) as archive:
+        if archive.testzip() or 'xl/workbook.xml' not in archive.namelist():
+            raise ValueError('关键词导出文件未通过 Excel 完整性检查')
+    with tempfile.NamedTemporaryFile(dir=download_dir, suffix='.part', delete=False) as temporary:
+        staged = Path(temporary.name)
+    try:
+        staged.write_bytes(payload)
+        staged.replace(output)
+    finally:
+        staged.unlink(missing_ok=True)
     return output
 
 

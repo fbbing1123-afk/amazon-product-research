@@ -41,7 +41,7 @@ python scripts/build_amazon_collection_link.py --workbook "当前报告.xlsx" --
 
 ## 接入工作流
 
-当前市场报告阶段先运行本入口，打开生成的Amazon集合链接，再用项目专用浏览器调用 `modules/product_research/scripts/chart-runtime/run_sellersprite_market_report.mjs`。该入口会点击插件“市场分析”、按需点击“加载”、等待报告生成、限定在 `#content-ext-main` 内点击可见的“立即查看”，并保存报告 URL、样本数和三张图。链接生成不再依赖卖家精灵网页UI。`preflight_browser.py` 登录态检查改用卖家精灵首页，不再跳转链接生成器；该检查服务于其它卖家精灵功能，单独生成链接无需运行浏览器前检。
+当前市场报告阶段先运行本入口，打开生成的Amazon集合链接，再用项目专用浏览器调用 `modules/product_research/scripts/chart-runtime/run_sellersprite_market_report.mjs`。该入口优先复用当前集合已生成的报告，否则点击插件“市场分析”并按需加载。生成后先检查 `#content-ext-main` 弹窗，再检查 `#seller-sprite-extension-list-market-analysis-alert` 横幅，使用容器内可见的“立即查看”，核对报告归属并保存报告 URL、样本数和三张图。链接生成不依赖卖家精灵网页UI。`preflight_browser.py` 登录态检查使用卖家精灵首页，单独生成链接无需运行浏览器前检。
 
 本模块支持上述12站的链接生成，不代表其它采集模块已经支持12站；原有站点能力保持各模块自己的范围。市场报告的点击、等待和三图取证已有脚本入口，但结论仍需由当前AI阅读本批证据后填写，不能把脚本取证称为整份报告已经完成。
 
@@ -59,6 +59,6 @@ python scripts/build_amazon_collection_link.py --workbook "当前报告.xlsx" --
 
 - 本轮直接执行本地入口读取229个源ASIN，没有操作卖家精灵网页链接生成器。打开后的Amazon地址解码后仍与源ASIN逐项同序一致，确认没有截断到200条；原工作簿SHA256保持不变。
 - 核验美国站及配送邮编New York 10001。Amazon显示219个搜索结果；插件通过“同步网页端账号”恢复登录，初始48条，点击“加载更多”4次后依次到96、144、192、219条，最终按钮消失。
-- 在插件点击“市场分析”，待提示报告生成后，点击生成成功弹窗中的“立即查看”。该文字可能同时存在于弹窗和页面提示条，应限定到弹窗容器 `#content-ext-main`，避免全页文本定位匹配两处。
+- 在插件点击“市场分析”，生成后依次检查弹窗 `#content-ext-main` 和横幅 `#seller-sprite-extension-list-market-analysis-alert`，点击其中可见的“立即查看”。已有当前集合的生成成功提示时直接复用入口。
 - 报告有效样本157个。评分数、评分值、价格分布三图各157个样本，已有截图入口成功保存，图像内容核验通过。源ASIN数、Amazon搜索结果数、插件加载数和报告样本数分别保留，不强制对齐。
 - 报告网址、三图、加载事件及结果清单保存在仓库外 `starlink-market-report-trial-20261125`。仅验证本次美国站链接到报告链路，未执行Excel填表、关键词、类目或评论流程，未实测其它11站报告生成。插件加载及报告创建由主智能体通过Playwright编排，尚未接入完整一键入口。

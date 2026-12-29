@@ -38,6 +38,9 @@ def _children(node, namespace, name):
 
 
 def _add(parent, namespace, name, attributes=None, text=None):
+    # 带前缀的工作表可能没有默认命名空间，新公式及单元格须沿用父节点前缀。
+    if ':' not in name and parent.namespaceURI == namespace and parent.prefix:
+        name = f'{parent.prefix}:{name}'
     node = parent.ownerDocument.createElementNS(namespace, name)
     for key,value in (attributes or {}).items():
         node.setAttribute(key,str(value))

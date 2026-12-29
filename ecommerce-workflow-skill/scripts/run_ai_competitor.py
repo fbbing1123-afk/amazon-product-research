@@ -6,6 +6,7 @@ import argparse
 import math
 import re
 import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +18,7 @@ SKILL_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL_ROOT / "modules"))
 from shared.browser_runtime import assert_project_browser, CONFIG_PATH, get_cdp_url
 from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_page
+from shared.paths import filesystem_path
 
 
 AI_COMPETITOR_URL = "https://www.sellersprite.com/v3/ai-history/cl"
@@ -324,6 +326,7 @@ def submit_and_export(
 def export_completed_report(
     page, asin: str, task_id: str, destination: Path
 ) -> dict[str, object]:
+    destination = filesystem_path(destination)
     page.goto(AI_COMPETITOR_URL, wait_until="domcontentloaded")
     task = _get_task(page, task_id)
     if task.get("taskStatus") != "COMPLETED":
@@ -346,15 +349,41 @@ def export_completed_report(
         has=page.locator(".icon-download")
     ).first
     download_icon.wait_for(state="visible", timeout=30_000)
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists():
+        raise FlowError(f"目标文件已存在：{destination}")
+    filesystem_path(destination.parent).mkdir(parents=True, exist_ok=True)
     with page.expect_download(timeout=60_000) as download_info:
         download_icon.click()
     download = download_info.value
-    if destination.exists():
-        raise FlowError(f"目标文件已存在：{destination}")
-    download.save_as(destination)
-    summary = workbook_summary(destination)
+    summary = save_report_download(download, destination, page.context.request)
     print(f"[已导出] {destination}", flush=True)
+    return summary
+
+
+def save_report_download(download, destination: Path, request_context) -> dict:
+    """先校验临时文件，下载异常时只恢复同一文件，不重新生成付费报告。"""
+    destination = filesystem_path(destination)
+    if destination.exists():
+        raise FlowError(f'目标文件已存在：{destination}')
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='ai-export-', dir=destination.parent) as folder:
+        staged = filesystem_path(Path(folder) / 'report.xlsx')
+        try:
+            download.save_as(staged)
+            summary = workbook_summary(staged)
+        except Exception as error:
+            url = getattr(download, 'url', '')
+            if not isinstance(url, str) or not url.startswith(('https://', 'http://')):
+                raise FlowError('AI竞品原文件未完整下载，原任务已保留，可按任务ID恢复') from error
+            response = request_context.get(url, timeout=60_000)
+            try:
+                if not response.ok:
+                    raise FlowError(f'AI竞品原文件恢复失败，HTTP {response.status}，原任务保留')
+                staged.write_bytes(response.body())
+            finally:
+                response.dispose()
+            summary = workbook_summary(staged)
+        staged.replace(destination)
     return summary
 
 

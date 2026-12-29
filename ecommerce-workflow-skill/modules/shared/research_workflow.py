@@ -279,6 +279,8 @@ class Workflow:
                 'diagnostics': {'attempt_directory': str(attempt_dir) if attempt_dir else None,
                                 'stdout': command.get('stdout'), 'stderr': command.get('stderr'),
                                 'error_type': command.get('error_type'), 'failure_evidence': evidence,
+                                'keyword_export_task': str(self.directory / 'keyword-export-task.json')
+                                    if (self.directory / 'keyword-export-task.json').is_file() else None,
                                 'evidence_index_error': evidence_error},
                 'completion': 'AI继续执行本阶段独立入口，再用 run --recipe 记录命令；已有成果可用 accept --result 导入并验收。',
                 'result_fields': {'workbook': '本阶段检查点绝对路径',
@@ -286,6 +288,10 @@ class Workflow:
                                   'manifests': '下载阶段提供现有下载manifest.json路径列表',
                                   'keyword_status': '关键词阶段可提供绑定工作簿指纹的本批逐词状态文件'},
                 'notes': '当前Codex先自行诊断日志、页面和文件，选择有效方法恢复并接续，不因脚本退出直接向用户求助。保留成功结果；下载先核对原导出和已落盘文件，未完成时不重复点击。确实无法解决或需要本人操作才反馈。'}
+        if stage == 'market_research':
+            task['stage_guidance'] = ('先检查影响上架时间等市场图表判断的数据缺项，按需补采可核实字段后再制图。'
+                                      '正常空值保留未知，不填0，不为无关空值停工。补数会改变统计时及时重算，避免写完结论后返工。'
+                                      '市场报告优先复用当前集合已生成的弹窗或横幅入口，核对新报告归属并保存三图。')
         write_json(self.directory / 'next-task.json', task)
         return task
 
@@ -453,6 +459,7 @@ class Workflow:
             return {'commands': [{'argv': [python, 'scripts/run_workflow.py', '--source', current,
                     '--python', python, '--output-dir', str(attempt / 'cache'), '--final-output', str(output),
                     '--steps', 'keyword_research', '--site', self.state['context']['site'],
+                    '--keyword-backfill-export-checkpoint', str(self.directory / 'keyword-export-task.json'),
                     '--amazon-postal-code', self.state['postal_code'], '--keyword-ppc-bid-mode', 'latest-week',
                     '--keyword-trends-use-existing-browser']}], 'workbook': str(output),
                     'keyword_status': str(status_path(output))}

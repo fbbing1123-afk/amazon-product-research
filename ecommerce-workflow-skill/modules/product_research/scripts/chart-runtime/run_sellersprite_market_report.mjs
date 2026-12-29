@@ -2,8 +2,8 @@ import { chromium } from "playwright";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { assertProjectBrowser, getDebuggerAddress } from "../../../shared/browser_runtime.mjs";
+import { REPORT_URL_RE, findGeneratedReportButton, findReportAfterClick } from "./market_report_entry.mjs";
 
-const REPORT_URL_RE = /^https:\/\/www\.sellersprite\.com\/v3\/custom-market-research\/\d+\/\d+\/?$/;
 const CHARTS = [
   ["review", "评分数分布"],
   ["rating", "评分值分布"],
@@ -40,9 +40,7 @@ async function findAmazonPage(context, amazonUrl) {
   const pages = context.pages();
   const exact = pages.find((page) => page.url() === amazonUrl);
   if (exact) return exact;
-  const amazonPages = pages.filter((page) => page.url().startsWith("https://www.amazon."));
-  if (amazonPages.length === 1) return amazonPages[0];
-  throw new Error(`未找到唯一的Amazon集合页，请检查项目浏览器中的页面：${amazonPages.map((page) => page.url()).join(" | ")}`);
+  throw new Error("未找到指定的Amazon集合页，请按本批集合链接定位原页面");
 }
 
 async function clickMarketAnalysis(page) {
@@ -64,30 +62,27 @@ async function clickLoadIfNeeded(page) {
 async function waitForGenerated(page, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    const button = await findGeneratedReportButton(page);
+    if (button) return button;
     const text = normalize(await page.locator("body").innerText().catch(() => ""));
     if (text.includes("报告生成中")) {
       await page.waitForTimeout(5_000);
       continue;
     }
-    const generated = text.includes("市场分析报告已生成");
-    const button = page.locator("#content-ext-main .btn.btn-green").filter({ hasText: /^立即查看$/ }).first();
-    if (generated && await button.isVisible().catch(() => false)) return button;
     await page.waitForTimeout(2_000);
   }
   throw new Error("市场报告生成超时：未在期限内发现可见的“立即查看”按钮");
 }
 
 async function clickViewAndGetReport(context, amazonPage, button) {
-  const before = new Set(context.pages());
+  const before = new Map(context.pages().map((page) => [page, page.url()]));
+  const href = await button.getAttribute("href").catch(() => null);
+  const expectedUrl = href && REPORT_URL_RE.test(href) ? href : null;
   await button.click({ force: true });
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
-    const report = context.pages().find((page) => REPORT_URL_RE.test(page.url()));
+    const report = findReportAfterClick(context.pages(), before, amazonPage, expectedUrl);
     if (report) return { page: report, created: !before.has(report) };
-    for (const page of context.pages()) {
-      if (page === amazonPage || before.has(page)) continue;
-      if (REPORT_URL_RE.test(page.url())) return { page, created: true };
-    }
     await amazonPage.waitForTimeout(1_000);
   }
   throw new Error("已点击“立即查看”，但未发现卖家精灵市场报告页");
@@ -145,15 +140,20 @@ async function run(args) {
   const amazonPage = await findAmazonPage(context, args["amazon-url"]);
   let reportPage;
   let closeReport = false;
+  let captured = false;
   try {
-    await clickMarketAnalysis(amazonPage);
-    await clickLoadIfNeeded(amazonPage);
-    const view = await waitForGenerated(amazonPage, 180_000);
+    let view = await findGeneratedReportButton(amazonPage);
+    if (!view) {
+      await clickMarketAnalysis(amazonPage);
+      await clickLoadIfNeeded(amazonPage);
+      view = await waitForGenerated(amazonPage, 180_000);
+    }
     const report = await clickViewAndGetReport(context, amazonPage, view);
     reportPage = report.page;
     closeReport = report.created;
     await reportPage.bringToFront();
     const manifest = await captureCharts(reportPage, path.resolve(args["output-dir"]), args["loaded-count"] ? Number(args["loaded-count"]) : null);
+    captured = true;
     console.log(JSON.stringify(manifest, null, 2));
   } catch (error) {
     const diagnostic = {
@@ -167,7 +167,7 @@ async function run(args) {
     throw error;
   } finally {
     // 只关闭本脚本新打开并且已完成取证的报告页，保留Amazon集合页和失败现场。
-    if (closeReport && reportPage && REPORT_URL_RE.test(reportPage.url())) await reportPage.close().catch(() => {});
+    if (captured && closeReport && reportPage && REPORT_URL_RE.test(reportPage.url())) await reportPage.close().catch(() => {});
     await browser.close();
   }
 }

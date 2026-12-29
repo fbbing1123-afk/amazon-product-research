@@ -38,7 +38,7 @@ from shared.amazon_access import (
     AmazonAccessRequired, ensure_amazon_access, goto_amazon, is_amazon_access_url, pending_amazon_access_page,
 )
 from shared.sellersprite_plugin_login import (
-    LOGIN_PROMPT, ensure_sellersprite_plugin_login, sellersprite_plugin_login_required,
+    ensure_sellersprite_plugin_login, sellersprite_plugin_login_required,
 )
 
 class NeedsUserAction(RuntimeError):
@@ -260,6 +260,20 @@ def export_status(payload: dict, success: str) -> str:
     return success
 
 
+def check_review_export_failure(panel_text: str) -> None:
+    """插件明确失败时立即交给 AI 恢复，避免仍等待下载超时或误记为无评论。"""
+    if re.search(r'评论(?:收集|采集|下载|导出)失败', panel_text):
+        if re.search(r'需要登录\s*(?:亚马逊|Amazon)', panel_text, re.I):
+            raise NeedsUserAction('评论导出提示需要Amazon买家登录，插件本身仍正常；保留原页后恢复')
+        raise RuntimeError('卖家精灵明确提示评论收集或导出失败，原页面及已成功项保留，待AI定点恢复')
+
+
+def review_progress_text(panel_text: str) -> str:
+    """兼容百分比前的中文省略号、换行及采集和翻译阶段。"""
+    match = re.search(r'(下载中|收集中|采集中|翻译中)\s*[.。…⋯\s]*([0-9]{1,3})\s*[%％]', panel_text)
+    return f'{match[1]} {match[2]}%' if match else ''
+
+
 class DownloadDiagnostics:
     """有限保存下载事件归属，不记录网址、文件名、凭据或完整CDP报文。"""
 
@@ -317,6 +331,8 @@ class NamedDownload:
         self.file_path = None
         self.error = None
         self.started = False
+        self.received_bytes = 0
+        self.last_progress_at = None
         self.diagnostics = DownloadDiagnostics()
 
     def __enter__(self):
@@ -345,6 +361,7 @@ class NamedDownload:
             return
         filename = event.get("suggestedFilename", "")
         self.guid = event.get("guid")
+        self.last_progress_at = time.monotonic()
         if (not filename or Path(filename).name != filename or "\\" in filename
                 or ":" in filename or not filename.lower().endswith(".xlsx")):
             self.error = "收到的文件名不是预期的评论 Excel"
@@ -356,7 +373,14 @@ class NamedDownload:
         self.diagnostics.record('progress', event, accepted)
         if not accepted:
             return
-        self.state = event.get("state")
+        received = event.get('receivedBytes')
+        state = event.get('state')
+        if state != self.state or (type(received) in (int, float) and math.isfinite(received)
+                                   and received > self.received_bytes):
+            self.last_progress_at = time.monotonic()
+        if type(received) in (int, float) and math.isfinite(received) and received > self.received_bytes:
+            self.received_bytes = received
+        self.state = state
         if event.get("filePath"):
             self.file_path = event["filePath"]
 
@@ -424,6 +448,8 @@ def download_one(page, asin: str, destination: Path, timeout: float, postal_code
         download.started = True
         button.click(timeout=10_000)
         deadline = time.monotonic() + timeout
+        foreground_checked = False
+        last_activity = download_started
         while download.state != "completed" and time.monotonic() < deadline:
             if is_amazon_access_url(page.url):
                 check_product(page, asin, postal_code)
@@ -434,14 +460,25 @@ def download_one(page, asin: str, destination: Path, timeout: float, postal_code
             if page.is_closed():
                 raise RuntimeError("下载页面已关闭")
             text = panel.inner_text(timeout=3000)
-            if LOGIN_PROMPT.search(text) or sellersprite_plugin_login_required(page, PANEL):
+            if download.state == 'completed':
+                break
+            check_review_export_failure(text)
+            if sellersprite_plugin_login_required(page, PANEL):
                 # 原导出已启动，恢复登录后只等待原下载，不再点击评论下载。
                 check_product(page, asin, postal_code)
                 text = panel.inner_text(timeout=3000)
-            progress = re.search(r"下载中\s*\.{0,3}\s*\d+%", text)
-            if progress and progress[0] != last_progress:
-                last_progress = progress[0]
+                check_review_export_failure(text)
+            progress = review_progress_text(text)
+            if progress and progress != last_progress:
+                last_progress = progress
+                last_activity = time.monotonic()
                 print(f"[{asin}] {last_progress}", flush=True)
+            last_activity = max(last_activity, download.last_progress_at or download_started)
+            if not foreground_checked and time.monotonic() - last_activity >= 60:
+                # 后台冻结时只唤醒原商品页并核对，不刷新、不重新触发导出。
+                page.bring_to_front()
+                check_product(page, asin, postal_code)
+                foreground_checked = True
             page.wait_for_timeout(500)
         if download.state != "completed":
             raise TimeoutError(f"{timeout:g} 秒内未收到下载文件；最后进度：{last_progress or '未出现'}。请检查插件登录或提示；不自动重复点击")

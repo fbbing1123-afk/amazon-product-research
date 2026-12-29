@@ -18,6 +18,11 @@ class ExportDownloadTests(unittest.TestCase):
                 self.assertEqual(url, find_matching_download_url(page, pattern))
                 page.set_content('<a href="https://example.com/other-task.xlsx">下载</a>')
                 self.assertIsNone(find_matching_download_url(page, pattern))
+                recent = url.replace('136264','136265')
+                page.set_content(f'<a href="{url}">旧任务下载</a><a href="{recent}">本批下载</a>')
+                prefix = re.compile(r'ExpandKeywords-US-B0FK9SB5KR-batch\(5\)-')
+                self.assertEqual(recent,find_matching_download_url(page,prefix,excluded_exports=[
+                    'expandkeywords-us-b0fk9sb5kr-batch(5)-202612-136264']))
             finally:
                 browser.close()
 

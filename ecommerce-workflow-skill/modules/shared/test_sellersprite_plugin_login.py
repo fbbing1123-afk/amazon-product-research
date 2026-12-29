@@ -236,7 +236,7 @@ class AsyncPluginLoginTests(unittest.IsolatedAsyncioTestCase):
     async def test_export_in_progress_restores_login_without_second_download(self):
         from review_research.prefetch_sellersprite_reviews import prefetch_one
         await self.load('ready')
-        tracker = SimpleNamespace(state='inProgress', error=None, started=False,
+        tracker = SimpleNamespace(state='inProgress', error=None, started=False, last_progress_at=None, guid=None,
                                   completed_path=lambda: Path('fixture.xlsx'))
         completed = []
         def finish(counts):
@@ -264,7 +264,7 @@ class AsyncPluginLoginTests(unittest.IsolatedAsyncioTestCase):
         await self.load('reject')
         await self.page.locator('#notice').evaluate('e=>e.innerText="近30天销量: 123"')
         await self.page.locator('#export').evaluate('e=>e.onclick=()=>{exports++;document.querySelector("#notice").innerText="插件需要登录";openLogin();}')
-        tracker = SimpleNamespace(state='inProgress', error=None, started=False)
+        tracker = SimpleNamespace(state='inProgress', error=None, started=False, last_progress_at=None, guid=None)
         router = Mock(register=AsyncMock(return_value=tracker))
         blocked = asyncio.Event()
         with tempfile.TemporaryDirectory() as folder:

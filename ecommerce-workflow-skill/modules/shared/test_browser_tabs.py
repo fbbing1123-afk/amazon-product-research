@@ -206,6 +206,8 @@ class KeywordExportTabTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
             root = Path(folder)
             exported = root/'export.xlsx'
+            template = root/'input.xlsx'
+            template.write_bytes(b'fixture-template-fingerprint')
             if corrupt:
                 exported.write_bytes(b'not an xlsx')
             else:
@@ -237,10 +239,10 @@ class KeywordExportTabTests(unittest.TestCase):
                                 'ensure_sellersprite_site':{'site':'US','status':'matched'},
                                 'dismiss_sellersprite_promotions':False, 'wait_for_keyword_results_ready':1,
                                 'wait_for_enabled_locator':None, 'navigate_sellersprite_exports':None,
-                                'wait_for_export_ready_playwright':'https://www.sellersprite.com/fixture.xlsx',
+                                'wait_for_export_ready_playwright':'https://www.sellersprite.com/ExpandKeywords-US-B012345678-batch(1)-202612-123456.xlsx',
                                 'download_export_file':exported}.items():
                 stack.enter_context(patch.object(keywords, name, return_value=value))
-            config = {'browser': {'debugger_address': 'http://fixture:9223'},
+            config = {'browser': {'debugger_address': 'http://fixture:9223'}, 'template_path':str(template),
                       'expand_keywords_url':'https://www.sellersprite.com/v3/extend/keywords',
                       'my_exports_url':'https://www.sellersprite.com/v3/my-exports', 'download_dir':str(root)}
             if corrupt:
