@@ -279,5 +279,5 @@ def prepare(args):
     except BaseException:
         timer.fail_running('prepare.')
         raise
-    state['timing_reports'] = timer.export()
+    state.update(timer.result())
     return state

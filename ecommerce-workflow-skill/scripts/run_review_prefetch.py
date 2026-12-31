@@ -261,10 +261,11 @@ async def execute(args):
                           else 'completed') if reviews_ok and facts_ok and images_ok and capture_ok and market_ok and not manifest['errors'] else 'incomplete'
     manifest['elapsed_seconds'], manifest['finished_at'] = round(time.monotonic()-began, 3), now_iso()
     timer.fail_running(timing_parent + '.prefetch.')
-    manifest['timing_reports'] = timer.export()
+    timing_result = timer.result()
+    manifest.update(timing_result)
     checkpoint()
     print(json.dumps({'directory':str(directory), 'status':manifest['status'], 'elapsed_seconds':manifest['elapsed_seconds'],
-                      'overlap_events':len(manifest['overlap_evidence'])}, ensure_ascii=False), flush=True)
+                      'overlap_events':len(manifest['overlap_evidence']), **timing_result}, ensure_ascii=False), flush=True)
     return 1 if manifest['status']=='incomplete' else 0
 
 

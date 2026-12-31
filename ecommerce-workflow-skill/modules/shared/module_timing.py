@@ -233,9 +233,14 @@ class ModuleTimer:
         self._reports(state['summary'])
 
     def export(self):
+        return self.result()['timing_reports']
+
+    def result(self):
+        """返回同一次快照的计时数值和文件路径，供完成回复直接展示。"""
         with self.locked():
-            self._save(self.load())
-        return self.paths
+            state = self.load()
+            self._save(state)
+            return {'timing_reports': self.paths, 'timing_summary': state['summary']}
 
     def _reports(self, summary):
         headers = ['类型', '调研模块', '功能', '开始时间', '结束时间', '时长', '秒数', '状态', '记录段数']

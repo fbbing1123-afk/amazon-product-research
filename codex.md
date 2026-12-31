@@ -2,6 +2,8 @@
 
 所有统一调研批次按[模块计时](ecommerce-workflow-skill/docs/module_timing.md)记录，准备和分析共用本批计时目录。交付同时给出Markdown和CSV汇总链接。真实待办期间计入模块耗时，并行区间去重，缺少历史开始事件明确标缺失，不倒推或编造旧批次耗时。
 
+每次全流程或单项运行结束，完成回复直接展示本批模块及功能的开始、结束、耗时和状态，附整轮起止跨度及计时文件链接。使用本批结果的 `timing_summary` 或计时文件，续跑注明本批累计，暂停或失败仍如实返回已执行部分的计时。
+
 本项目统一执行当前流程，入口为 [SKILL.md](ecommerce-workflow-skill/SKILL.md)，阶段顺序为 [当前工作流](ecommerce-workflow-skill/docs/new_workflow_trial.md)，完整交付要求集中在 [验收规范](ecommerce-workflow-skill/docs/delivery_checks.md)。本文件及Skill统一执行当前流程；历史实现仅保留在Git记录和必要底层依赖中。
 
 所有 Amazon、卖家精灵、评论下载、关键词反查、类目截图、市场报告和详情页补采必须使用[项目专用浏览器强制规则](ecommerce-workflow-skill/docs/project_browser.md)。严禁使用普通 Chrome/Edge、Computer Use 新建的普通标签页、当前用户浏览器窗口或猜测端口替代。业务操作前必须读取 `.workflow-state/sellersprite/browser-config.json`，核验 `profile_dir`、`browser_path`、实际 `port`、`cdp_url`，并确认端口进程的 `--user-data-dir` 与 `profile_dir` 一致；任一项失败都要先运行 `ecommerce-workflow-skill/scripts/open_sellersprite_login_browser.ps1` 复用或启动正确配置，核验通过后才能继续。

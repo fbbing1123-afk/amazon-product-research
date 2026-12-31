@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -742,6 +743,7 @@ def _main(power_hold_stack: ExitStack) -> int:
         print('[workflow] 本轮脚本结束；存在关键词缺项时仍需最终完整验收' if results.get('keyword_status') else '[workflow] completed')
     for key, path in results.items():
         print(f"[workflow] {key}: {path}")
+    print(json.dumps(timer.result(), ensure_ascii=False, indent=2))
     return 0
 
 

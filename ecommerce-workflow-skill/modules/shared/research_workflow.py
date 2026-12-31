@@ -693,7 +693,7 @@ def main():
                 code = workflow.drive(recipe, getattr(args, 'retry', False))
             print(json.dumps({'status': workflow.state['status'], 'scope': workflow.state['scope'],
                               'next_stage': workflow.next_stage(), 'workbook': workflow.state['current_workbook'],
-                              'timing_reports': workflow.timer.export(),
+                              **workflow.timer.result(),
                               'run_dir': str(workflow.directory)}, ensure_ascii=False, indent=2))
             return code
     except (ValueError, OSError, KeyError, gates.QualityGateError) as error:

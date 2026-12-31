@@ -59,6 +59,16 @@ class ModuleTimingTests(unittest.TestCase):
         self.assertEqual(step['sessions'][0]['started_at'], initial)
         self.assertEqual(self.timer.summary()['total']['duration_seconds'], 45)
 
+    def test_result_returns_time_values_and_paths_from_same_saved_snapshot(self):
+        self.timer.begin('keywords', 'keywords', '关键词搜索量及趋势')
+        self.advance(65)
+        self.timer.finish('keywords')
+        result = self.timer.result()
+        self.assertEqual(result['timing_reports'], self.timer.paths)
+        self.assertEqual(result['timing_summary'], self.timer.load()['summary'])
+        self.assertEqual(result['timing_summary']['details'][0]['duration_seconds'], 65)
+        self.assertEqual(result['timing_summary']['modules'][0]['finished_at'], self.instant.isoformat())
+
     def test_failed_retry_excludes_inter_attempt_idle_but_preserves_span(self):
         self.timer.begin('retry', 'keywords', '关键词')
         self.advance(10)
@@ -281,6 +291,24 @@ with t.measure('stage.keyword_research.function.child','keywords','真实子进�
             self.assertEqual(main(), 0)
         self.assertIn('timing_reports', json.loads(out.getvalue()))
         drive.assert_not_called()
+
+    def test_normal_run_returns_module_and_function_times_in_completion_output(self):
+        new_run(self.source, self.directory, 'keywords')
+        recipe = self.root/'recipe.json'
+        recipe.write_text(json.dumps(self.recipe()), encoding='utf-8')
+        argv = ['run_research.py', 'run', '--run-dir', str(self.directory), '--recipe', str(recipe)]
+        with patch.object(sys, 'argv', argv), patch('shared.quality_gates.validate_keyword_research'), redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main(), 0)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result['status'], 'completed_scope')
+        self.assertIn('timing_reports', result)
+        summary = result['timing_summary']
+        self.assertEqual(summary['modules'][0]['module'], '1. 关键词搜索量及趋势')
+        child = next(r for r in summary['details'] if r['key'].endswith('.function.child'))
+        self.assertIsNotNone(child['started_at'])
+        self.assertIsNotNone(child['finished_at'])
+        self.assertIsNotNone(child['duration_seconds'])
+        self.assertEqual(summary['total']['status'], 'succeeded')
 
     def test_standalone_quality_gate_failure_is_recorded_and_preserves_source(self):
         script = Path(__file__).resolve().parents[2]/'scripts/run_workflow.py'
