@@ -163,11 +163,19 @@ def new_run(source, directory, scope='full', site=None, postal=None):
     from shared.report_site import normalize_competitor_title
     title_result=normalize_competitor_title(snapshot,directory/'01-site-input.xlsx',context['site'])
     current=Path(title_result['workbook'])
+    initial_files = {str(current): sha(current)} if title_result['changed'] else {}
+    from shared.source_columns import normalize_source_columns
+    columns_result = normalize_source_columns(current, directory/'02-source-columns.xlsx')
+    current = Path(columns_result['workbook'])
+    if columns_result['changed']:
+        initial_files[str(current)] = sha(current)
+        # 商品源指纹仍按坐标严格核验，在本批工作副本完成列调整后建立基线。
+        context = workbook_context(current, context['site'], image_preflight=scope in {'full', 'market'})
     state = {'schema': 'research-workflow.v1', 'run_id': uuid.uuid4().hex, 'scope': scope,
              'created_at': now(), 'status': 'pending', 'source': str(source), 'source_sha256': sha(source),
              'snapshot': str(snapshot), 'context': context, 'postal_code': postal or get_marketplace(context['site']).postal_code,
              'current_workbook': str(current), 'python': sys.executable,
-             'initial_files':{str(current):sha(current)} if title_result['changed'] else {},
+             'initial_workbook': str(current), 'initial_files': initial_files,
              'source_image_preflight': scope in {'full', 'market'},
              'stages': {s: {'status': 'pending', 'attempts': []} for s in required}}
     write_json(directory / 'workflow.json', state)
@@ -580,7 +588,7 @@ class Workflow:
             self.state.setdefault('history', []).append(json.loads(json.dumps({'stage': name, **item})))
             self.state['stages'][name] = {'status': 'pending', 'attempts': item['attempts']}
         previous = self.state['stages'][stages[index-1]] if index else None
-        self.state['current_workbook'] = previous['workbook'] if previous and previous['status'] == 'succeeded' else self.state['snapshot']
+        self.state['current_workbook'] = previous['workbook'] if previous and previous['status'] == 'succeeded' else self.state.get('initial_workbook', self.state['snapshot'])
         if 'keyword_research' in stages[index:]:
             self.state.pop('keyword_gaps', None)
         if 'review_download' in stages[index:]:

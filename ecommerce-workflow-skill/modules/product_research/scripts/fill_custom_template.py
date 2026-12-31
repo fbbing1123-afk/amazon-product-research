@@ -9,6 +9,7 @@ from copy import copy
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlparse
 
 from openpyxl.cell.cell import MergedCell
@@ -23,6 +24,7 @@ if str(MODULES_DIR) not in sys.path:
 
 from shared.worksheet_rows import insert_rows_preserving_merges
 from shared.excel_inspect import find_source_sheet as select_source_sheet, infer_product_name as source_product_name
+from shared.source_columns import normalize_source_columns
 
 
 CATEGORY_SECTION_MARKER = "所属平台分类及常用分类节点"
@@ -738,6 +740,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    if args.output.resolve() in {args.template.resolve(), args.source.resolve()}:
+        raise ValueError("填表输出必须使用独立文件，不能覆盖输入原件")
     template_wb = load_workbook(args.template, rich_text=True)
     source_wb = load_workbook(args.source, data_only=False, rich_text=True)
 
@@ -748,7 +752,13 @@ def main() -> int:
         write_missing_category_translation_report(source_wb, args.translation_report)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    template_wb.save(args.output)
+    with TemporaryDirectory(dir=args.output.parent) as temporary:
+        raw = Path(temporary) / 'filled.xlsx'
+        template_wb.save(raw)
+        template_wb.close()
+        source_wb.close()
+        ordered = normalize_source_columns(raw, Path(temporary) / 'ordered.xlsx')
+        Path(ordered['workbook']).replace(args.output)
     print(args.output)
     return 0
 

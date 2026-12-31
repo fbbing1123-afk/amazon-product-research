@@ -81,8 +81,11 @@ class AsinWorkflowTests(unittest.TestCase):
                             'FFFF0000')
         self.assertEqual(book.worksheets[2]['C5'].fill.fgColor.rgb, 'FFFFA500')
         self.assertEqual(book.worksheets[2]['C6'].fill.fgColor.rgb, 'FFFFFF00')
-        self.assertEqual(book.worksheets[2]['V13'].value, 0)
-        self.assertIsNone(book.worksheets[2]['V14'].value)
+        headers = {c.value: c.column for c in book.worksheets[2][1]}
+        self.assertEqual(book.worksheets[2].cell(13, headers['月销量']).value, 0)
+        self.assertIsNone(book.worksheets[2].cell(14, headers['月销量']).value)
+        self.assertEqual([c.value for c in book.worksheets[2][1]][2:7],
+                         ['ASIN', '月销量', '月销售额(€)', '价格(€)', '上架时间'])
         book.close()
         self.assertEqual(self.source.read_bytes(), original)
 

@@ -15,6 +15,7 @@ from shared.asin_collection_links import collection_from_workbook
 from shared.marketplaces import get_marketplace
 from shared.product_identity import product_asin, product_url, site_from_product_url, title_for_site
 from shared.source_images import ASIN, DISPLAY_HEADERS, patch_source_images, scan_source_images
+from shared.source_columns import normalize_source_columns
 
 
 def read_table(path, *, ai=False):
@@ -91,8 +92,10 @@ def save_with_images(book, output, images):
         raw = Path(folder) / 'raw.xlsx'
         ready = Path(folder) / 'ready.xlsx'
         book.save(raw)
+        title = next(s.title for s in book if any(str(c.value or '').strip().upper() == 'ASIN' for c in s[1]))
         book.close()
-        patch_source_images(raw, ready, images)
+        ordered = normalize_source_columns(raw, Path(folder) / 'ordered.xlsx', sheet_name=title)
+        patch_source_images(Path(ordered['workbook']), ready, images)
         ready.replace(output)
 
 

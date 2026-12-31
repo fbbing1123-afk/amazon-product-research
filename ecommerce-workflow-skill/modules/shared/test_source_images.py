@@ -122,7 +122,7 @@ class SourceImageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '不能跳过'):
             flow.accept('keyword_research', {'workbook': str(self.source)})
         with self.assertRaisesRegex(ValueError, '未齐全'):
-            flow.accept('source_images', {'workbook': str(self.source)})
+            flow.accept('source_images', {'workbook': flow.state['current_workbook']})
         keywords = new_run(self.source, self.root/'keywords', scope='keywords')
         self.assertEqual('keyword_research', keywords.next_stage())
 
