@@ -80,7 +80,14 @@ def collect_updates(workbook, source_workbook, sales_by_node=None):
         leaf = cells[-1]
         node = extract_node_id(leaf.hyperlink.target if leaf.hyperlink else None)
         path = category_path_key(":".join(str(c.value).splitlines()[0] for c in cells))
-        candidates = [nodes[node]] if node in nodes else ([] if node else paths.get(path, []))
+        if node in nodes:
+            candidates = [nodes[node]]
+        else:
+            candidates = paths.get(path, [])
+            # 网页批量导出可能只有完整路径，报告节点由同批插件证据补齐。
+            # 仅在源路径没有任何节点证据时后备匹配，不能覆盖已知节点冲突。
+            if node and any(extract_node_id(item.final_link) for item in candidates):
+                candidates = []
         if len(candidates) != 1:
             raise ValueError(f"第 {row} 行类目无法唯一匹配数据源，未写入占比。")
         summary = candidates[0]

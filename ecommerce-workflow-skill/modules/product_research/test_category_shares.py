@@ -300,6 +300,16 @@ class CategoryShareTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "无法唯一匹配"):
             collect_updates(report, source)
 
+    def test_full_path_matches_when_export_has_no_node_links(self):
+        report, source = self.fixture()
+        # 报告保留已核实的节点，源表只有完整路径时仍能刷新数量占比。
+        for row in source.active.iter_rows(min_row=2):
+            row[0].hyperlink = None
+        _, _, _, updates = collect_updates(report, source)
+        self.assertEqual([1, 2], [item['count'] for item in updates])
+        self.assertAlmostEqual(1 / 3, updates[0]['share'])
+        self.assertAlmostEqual(2 / 3, updates[1]['share'])
+
     def test_template_and_later_sales_refresh_keep_display(self):
         report, source = self.fixture()
         fill_category_section(report, source)
