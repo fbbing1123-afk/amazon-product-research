@@ -503,7 +503,7 @@ class Workflow:
         self.state['delivery_dir'] = str(destination)
         self.state.pop('delivery', None)
         try:
-            with self.timer.measure('stage.final.delivery', 'delivery', '报告命名与筛选副本交付'):
+            with self.timer.measure('stage.final.delivery', 'delivery', '报告命名与单文件交付'):
                 delivery = publish(self.state, self.directory, destination)
         except (ValueError, OSError, KeyError) as error:
             self.state.update(status='delivery_failed', delivery_error=str(error))
@@ -568,11 +568,16 @@ class Workflow:
         recipes = (recipe or {}).get('stages', {})
         if set(recipes) - set(self.state['stages']) or 'final' in recipes:
             raise ValueError('recipe包含本批范围外阶段或保留的final阶段；最终验收和嵌入不能替换')
+        from shared.report_delivery import bound_screening
+        if self.next_stage() is None and not self.state['stages']['final'].get('screened_sha256'):
+            # 旧版双文件批次只重建最终阶段，保留此前采集、补齐和分析结果。
+            if bound_screening(self.state, self.directory):
+                self.reset('final', '将本批筛选页纳入同一调研工作簿')
         if self.next_stage() is None and self.state['status'] in {'completed', 'completed_scope'}:
             # 旧批次或交付文件缺失时仅补交副本，绝不重新采集或嵌图。
             delivery = self.state.get('delivery', {})
             hashes = delivery.get('hashes', {})
-            if hashes and all(Path(delivery[k]).is_file() and sha(delivery[k]) == v for k, v in hashes.items()):
+            if set(hashes) == {'workbook'} and all(Path(delivery[k]).is_file() and sha(delivery[k]) == v for k, v in hashes.items()):
                 self.timer.export()
                 return 0
         while stage := self.next_stage():
@@ -606,7 +611,13 @@ class Workflow:
                     current = Path(self.state['current_workbook'])
                     from shared.report_site import normalize_competitor_title
                     title_result=normalize_competitor_title(current,attempt/'report-site.xlsx',self.state['context']['site'])
-                    current=Path(title_result['workbook'])
+                    current = Path(title_result['workbook'])
+                    screened = bound_screening(self.state, self.directory)
+                    if screened:
+                        from shared.screened_sheet import append_screened_sheet
+                        with self.timer.measure('stage.final.screened_sheet', 'delivery', '合入AI自动筛选数据源'):
+                            current = append_screened_sheet(current, screened['path'], attempt/'report-screened.xlsx')
+                        item['screened_sha256'] = screened['sha256']
                     self.validate_final(current)
                     output = attempt / 'report-embedded.xlsx'
                     embedding = embed_final_images(current, output)
@@ -740,7 +751,7 @@ def main():
     for command in (start, run, accept, reset, sub.choices['status']):
         command.add_argument('--run-dir', type=Path, required=True)
     for command in (start, run, accept):
-        command.add_argument('--delivery-dir', type=Path, help='成品和筛选副本输出目录，默认桌面亚马逊产品调研流程输出表')
+        command.add_argument('--delivery-dir', type=Path, help='调研报告输出目录，默认桌面亚马逊产品调研流程输出表')
         command.add_argument('--keyword-zh', help='最高相关产品数关键词缺译或误译时补充其中文译名')
         command.add_argument('--recipe', type=Path, help='本机阶段命令JSON，参数数组执行，不使用shell')
     args = parser.parse_args()
@@ -798,7 +809,7 @@ def main():
                               'next_stage': workflow.next_stage() or ('display_check' if workflow.state.get('display_check', {}).get('status') in ('waiting_ai', 'failed') else None),
                               'display_check': workflow.state.get('display_check'),
                               'workbook': delivery.get('workbook', workflow.state['current_workbook']),
-                              'cleaned_source': delivery.get('cleaned_source'),
+                              'screened_sheet': delivery.get('screened_sheet'),
                               'checkpoint': workflow.state['current_workbook'], 'delivery': delivery,
                               **workflow.timer.result(),
                               'run_dir': str(workflow.directory)}, ensure_ascii=False, indent=2))

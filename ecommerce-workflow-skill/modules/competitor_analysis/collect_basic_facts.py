@@ -24,6 +24,7 @@ MISSING = {"", "/", "-", "--", "n/a", "none", "null", "暂无", "无数据"}
 
 
 sys.path.insert(0, str((Path(__file__).resolve().parent / "..").resolve()))
+from shared.excel_inspect import is_product_source
 from shared.browser_runtime import assert_project_browser, get_cdp_url
 from shared.amazon_access import AmazonAccessRequired, ensure_amazon_access, goto_amazon, pending_amazon_access_page
 from shared.sellersprite_plugin_login import ensure_sellersprite_plugin_login
@@ -173,7 +174,7 @@ def read_source(path: Path, asins: list[str], sheet_name: str | None = None, fie
     fields = FIELDS if fields is None else fields
     wb = load_workbook(path, read_only=True, data_only=True)
     try:
-        sheets = [sheet for sheet in wb if (sheet.title.strip() == sheet_name.strip() if sheet_name else (sheet.title.strip().endswith("数据源") and not any(word in sheet.title for word in ("评价", "评论"))))]
+        sheets = [sheet for sheet in wb if (sheet.title.strip() == sheet_name.strip() if sheet_name else (is_product_source(sheet.title)))]
         if len(sheets) != 1:
             raise ValueError("数据源工作表不唯一或不存在，请用 --source-sheet 指定")
         sheet = sheets[0]
@@ -372,7 +373,7 @@ def main():
     fields = {field: f'价格({marketplace.currency_symbol})' if field == 'price' else AVAILABLE_FIELDS[field] for field in args.fields}
     book = load_workbook(args.workbook, read_only=True, data_only=True)
     try:
-        sheets = [s for s in book if s.title.strip() == str(args.source_sheet or '').strip() or (not args.source_sheet and s.title.strip().endswith('数据源') and not any(w in s.title for w in ('评价', '评论')))]
+        sheets = [s for s in book if s.title.strip() == str(args.source_sheet or '').strip() or (not args.source_sheet and is_product_source(s.title))]
         if len(sheets) == 1 and 'price' in fields:
             prices = [str(c.value) for c in sheets[0][1] if re.fullmatch(r'价格(?:\([^)]*\))?', str(c.value or '').strip())]
             if fields['price'] not in prices and len(prices) == 1:

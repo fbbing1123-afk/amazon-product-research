@@ -4,6 +4,7 @@ import argparse
 import io
 import re
 import shutil
+import sys
 import zipfile
 from copy import copy
 from pathlib import Path
@@ -16,6 +17,8 @@ from openpyxl.utils import get_column_letter
 from PIL import Image as PILImage, ImageStat
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from shared.excel_inspect import is_product_source
 VIEW_SHEET = "差评透视"
 LIBRARY_SHEET = "差评透视图片库"
 SOURCE_SHEET = "差评痛点"
@@ -165,7 +168,7 @@ def product_card_payloads(workbook) -> tuple[list[str], dict[str, bytes]]:
     # 竞品页可能没有浮动商品卡，但数据源页仍保留原始商品图；按 ASIN 回退读取，避免切片器图片库为空。
     if len(cards) < len(ordered_asins):
         source = next(
-            (worksheet for worksheet in workbook.worksheets if worksheet.title.endswith("数据源")),
+            (worksheet for worksheet in workbook.worksheets if is_product_source(worksheet.title)),
             None,
         )
         if source is not None:

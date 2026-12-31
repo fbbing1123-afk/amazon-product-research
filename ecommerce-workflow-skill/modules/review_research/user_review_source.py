@@ -12,6 +12,7 @@ from openpyxl import load_workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from shared.excel_inspect import is_product_source
 SOURCE = 'user_provided_review_export'
 MISSING = 'user_review_source_not_provided'
 AVAILABILITY = 'source_not_provided'
@@ -26,8 +27,7 @@ def product_families(workbook):
     """从商品数据源建立子体到父体的映射，未知父体保持未知。"""
     book = load_workbook(workbook, read_only=True, data_only=True)
     try:
-        sheets = [s for s in book if s.title.strip().endswith('数据源')
-                  and not s.title.strip().endswith(('评价数据源', '评论数据源'))]
+        sheets = [s for s in book if is_product_source(s.title)]
         if len(sheets) != 1:
             raise ValueError('必须有唯一的商品数据源')
         rows = sheets[0].iter_rows(values_only=True)

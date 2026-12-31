@@ -11,6 +11,14 @@ from shared.marketplaces import MARKETPLACES
 
 SOURCE_SHEET_EXACT_NAMES = ("数据源", *MARKETPLACES, "Sheet1")
 SOURCE_SHEET_SUFFIX = "数据源"
+SCREENED_SHEET = "AI自动筛选数据源"
+
+
+def is_product_source(title):
+    """只自动选择补齐后的业务数据源，筛选记录和评论页各自独立。"""
+    name = title.strip()
+    return (name.endswith(SOURCE_SHEET_SUFFIX) and name != SCREENED_SHEET
+            and not any(word in name for word in ("评价", "评论")))
 
 
 @dataclass(frozen=True)
@@ -38,9 +46,7 @@ def find_sheet(wb, exact_names: tuple[str, ...] = (), contains: tuple[str, ...] 
 def find_source_sheet(wb):
     for ws in wb.worksheets:
         title = ws.title.strip()
-        if any(word in title for word in ("评价", "评论")):
-            continue
-        if title.endswith(SOURCE_SHEET_SUFFIX) and title != SOURCE_SHEET_SUFFIX:
+        if is_product_source(title) and title != SOURCE_SHEET_SUFFIX:
             return ws
     return find_sheet(wb, exact_names=SOURCE_SHEET_EXACT_NAMES)
 

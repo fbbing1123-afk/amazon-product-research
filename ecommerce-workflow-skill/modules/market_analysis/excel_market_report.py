@@ -15,6 +15,7 @@ from openpyxl.chart.label import DataLabelList
 from openpyxl.drawing.image import Image as XLImage
 from openpyxl.utils import get_column_letter
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from shared.excel_inspect import is_product_source
 from shared.marketplaces import MARKETPLACES, parse_market_number
 
 SOURCE_SHEET = "数据源"
@@ -32,7 +33,7 @@ SLICER_SOURCE_ROW_OFFSET = SLICER_TABLE_HEADER_ROW - 1
 def find_source_sheet(wb):
     for ws in wb.worksheets:
         # 合并评价来源同样以“数据源”结尾，不能被当作商品销售数据。
-        if ws.title.endswith(SOURCE_SHEET) and ws.title not in (SOURCE_SHEET, '评价数据源'):
+        if is_product_source(ws.title) and ws.title.strip() != SOURCE_SHEET:
             return ws
     if SOURCE_SHEET in wb.sheetnames:
         return wb[SOURCE_SHEET]

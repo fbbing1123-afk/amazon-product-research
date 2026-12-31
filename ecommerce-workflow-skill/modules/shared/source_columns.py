@@ -14,6 +14,7 @@ from openpyxl.formula.translate import Translator
 from openpyxl.utils.cell import column_index_from_string, get_column_letter, range_boundaries
 
 from shared import cell_image_embedding as xml
+from shared.excel_inspect import is_product_source
 from shared.source_images import relations, worksheet
 
 
@@ -251,7 +252,7 @@ def normalize_source_columns(workbook, output, *, sheet_name=None):
         if sheet_name is not None:
             sheet = book[sheet_name]
         else:
-            candidates = [s for s in book if s.title.strip().endswith('数据源') and not any(w in s.title for w in ('评价', '评论'))]
+            candidates = [s for s in book if is_product_source(s.title)]
             if len(candidates) > 1:
                 raise ValueError('商品数据源页不唯一')
             if not candidates:

@@ -14,6 +14,7 @@ from openpyxl.utils import get_column_letter
 
 from append_main_product import product_fields
 from shared.asin_collection_links import collection_from_workbook
+from shared.excel_inspect import SCREENED_SHEET
 from shared.marketplaces import get_marketplace
 from shared.product_identity import product_asin, product_url, site_from_product_url, title_for_site
 from shared.source_images import (ASIN, DISPLAY_HEADERS, patch_source_images, scan_source_images,
@@ -28,6 +29,8 @@ def read_table(path, *, ai=False):
     try:
         choices = []
         for sheet in book:
+            if sheet.title.strip() == SCREENED_SHEET:
+                continue
             if ai and sheet.title != 'Competitor Analysis':
                 continue
             if any(word in sheet.title for word in ('评价', '评论')):
@@ -110,7 +113,7 @@ def save_with_images(book, output, images):
         raw = Path(folder) / 'raw.xlsx'
         ready = Path(folder) / 'ready.xlsx'
         book.save(raw)
-        title = next(s.title for s in book if any(str(c.value or '').strip().upper() == 'ASIN' for c in s[1]))
+        title = next(s.title for s in book if s.title.strip() != SCREENED_SHEET and any(str(c.value or '').strip().upper() == 'ASIN' for c in s[1]))
         book.close()
         ordered = normalize_source_columns(raw, Path(folder) / 'ordered.xlsx', sheet_name=title)
         patch_source_images(Path(ordered['workbook']), ready, images)

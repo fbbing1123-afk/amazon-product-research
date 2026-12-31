@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 from openpyxl import load_workbook
 
+from shared.excel_inspect import is_product_source
 RULES = json.loads((Path(__file__).resolve().parents[2] / 'resources/asin_collection_sites.json').read_text(encoding='utf-8'))
 SITES = RULES['sites']
 ASIN_PATTERN = re.compile(r'[A-Z0-9]{10}')
@@ -57,7 +58,7 @@ def source_sheet(book, requested=None):
         if len(matches) != 1:
             raise ValueError(f'找不到数据源页：{requested}')
         return matches[0]
-    candidates = [s for s in book if s.title.strip().endswith('数据源') and not any(word in s.title for word in ('评价', '评论'))]
+    candidates = [s for s in book if is_product_source(s.title)]
     if len(candidates) != 1:
         raise ValueError('商品数据源页缺失或不唯一，请通过--sheet明确指定')
     return candidates[0]

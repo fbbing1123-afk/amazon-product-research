@@ -20,6 +20,7 @@ MODULES_DIR = Path(__file__).resolve().parents[1]
 if str(MODULES_DIR) not in sys.path:
     sys.path.insert(0, str(MODULES_DIR))
 
+from shared.excel_inspect import is_product_source
 from shared.quality_gates import validate_competitor_basics  # noqa: E402
 from shared.worksheet_rows import insert_rows_preserving_merges
 from competitor_analysis.collect_basic_facts import normalize_value
@@ -50,7 +51,7 @@ def normalize_text(value: Any) -> str:
 
 def find_sheet(workbook, suffix: str):
     return next(
-        (worksheet for worksheet in workbook.worksheets if worksheet.title.strip().endswith(suffix) and (suffix != "数据源" or not any(word in worksheet.title for word in ("评价", "评论")))),
+        (worksheet for worksheet in workbook.worksheets if worksheet.title.strip().endswith(suffix) and (suffix != "数据源" or is_product_source(worksheet.title))),
         None,
     )
 

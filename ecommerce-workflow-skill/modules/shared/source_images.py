@@ -19,6 +19,7 @@ from openpyxl import load_workbook
 from openpyxl.utils.cell import get_column_letter
 from PIL import Image
 
+from shared.excel_inspect import SCREENED_SHEET
 from shared.asin_collection_links import source_sheet, infer_workbook_site
 from shared import cell_image_embedding as xml
 
@@ -79,7 +80,7 @@ def scan_source_images(path, *, skip_invalid=False):
             sheet = source_sheet(book)
         except ValueError:
             # 独立卖家精灵导出常以US/UK命名，只接受唯一含ASIN及图片列的商品表。
-            candidates = [s for s in book if not any(w in s.title for w in ('评价', '评论'))
+            candidates = [s for s in book if s.title.strip() != SCREENED_SHEET and not any(w in s.title for w in ('评价', '评论'))
                           and any(str(c.value or '').strip().upper() == 'ASIN' for c in s[1])
                           and any(str(c.value or '').strip() in DISPLAY_HEADERS for c in s[1])]
             if len(candidates) != 1:

@@ -1,4 +1,4 @@
-"""按本批关键词命名并成组交付工作簿，保持原文件字节不变。"""
+"""按本批关键词命名并交付单个工作簿，保持原文件字节不变。"""
 from datetime import datetime
 from itertools import count
 from pathlib import Path
@@ -8,6 +8,7 @@ import re
 import shutil
 
 from openpyxl import load_workbook
+from shared.excel_inspect import is_product_source, SCREENED_SHEET
 from keyword_backfill.seller_sprite_keyword_tool import find_header_index, normalize_text, parse_number
 
 
@@ -69,7 +70,7 @@ def report_name(path, site, finished_at, keyword_zh=None):
         else:
             # 单项任务可能不含关键词导出，不为命名启动网页反查。
             name = next((s.title.strip()[:-3].rstrip('-_ ') for s in book
-                         if s.title.strip().endswith('数据源') and not any(x in s.title for x in ('评价', '评论'))), '')
+                         if is_product_source(s.title)), '')
             name = keyword_zh or name or '产品调研'
         name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', '-', name).strip(' .-')[:80].strip(' .-')
         if not name:
@@ -100,44 +101,53 @@ def screened_source(directory, source, site):
     return {'path': str(path), 'sha256': selection['cleaned_source_hash']}
 
 
+def bound_screening(state, directory):
+    """旧批次回查选款记录，新批次复核准备阶段绑定的筛选指纹。"""
+    screened = state.get('screened_source')
+    if 'screened_source' not in state:
+        screened = screened_source(directory, state['source'], state['context']['site'])
+    if screened:
+        path = Path(screened['path'])
+        if not path.is_file() or digest(path) != screened['sha256']:
+            raise ValueError('本批筛选副本缺失或已变化，不能交付')
+    return screened
+
+
 def publish(state, directory, destination):
-    """先校验整组来源，使用独占创建避免覆盖，同名同内容的续跑复用已有文件。"""
+    """只交付验收后的报告，独占创建，已有相同成品时直接复用。"""
     report = Path(state['current_workbook'])
     final = state['stages']['final']
     report_hash = final.get('files', {}).get(str(report))
     if final['status'] != 'succeeded' or digest(report) != report_hash:
         raise ValueError('最终报告未通过验收或文件发生变化')
-    site = state['context']['site']
-    screened = state.get('screened_source')
-    if 'screened_source' not in state:
-        screened = screened_source(directory, state['source'], site)
-    files = {'workbook': (report, report_hash, '')}
+    screened = bound_screening(state, directory)
     if screened:
-        path = Path(screened['path'])
-        if not path.is_file() or digest(path) != screened['sha256']:
-            raise ValueError('本批筛选副本缺失或已变化，不能交付')
-        files['cleaned_source'] = (path, screened['sha256'], '-AI自动筛选数据源')
-    stem, choice = report_name(report, site, final['finished_at'], state.get('keyword_zh'))
+        from shared.screened_sheet import screening_rows
+        if screening_rows(report, delivered=True)[1:] != screening_rows(screened['path'])[1:]:
+            raise ValueError('报告中筛选页的商品或清洗记录与本批不符')
+    stem, choice = report_name(report, state['context']['site'], final['finished_at'], state.get('keyword_zh'))
     destination.mkdir(parents=True, exist_ok=True)
     for number in count(1):
         base = stem if number == 1 else f'{stem}-{number}'
-        paths = {key: destination / f'{base}{suffix}.xlsx' for key, (_, _, suffix) in files.items()}
-        if any(p.exists() and (not p.is_file() or digest(p) != files[k][1]) for k, p in paths.items()):
-            continue
-        created = []
-        try:
-            for key, target in paths.items():
-                source, expected, _ = files[key]
-                if not target.exists():
-                    with source.open('rb') as reader, target.open('xb') as writer:
-                        created.append(target)
-                        shutil.copyfileobj(reader, writer)
-                if digest(target) != expected:
+        target = destination / f'{base}.xlsx'
+        if target.exists():
+            try:
+                if not target.is_file() or digest(target) != report_hash:
+                    continue
+            except PermissionError:
+                continue
+        else:
+            try:
+                writer = target.open('xb')
+            except FileExistsError:
+                continue
+            try:
+                with writer, report.open('rb') as reader:
+                    shutil.copyfileobj(reader, writer)
+                if digest(target) != report_hash:
                     raise ValueError(f'交付副本校验失败，文件为 {target.name}')
-        except Exception:
-            # 只清理本次独占创建的副本，绝不删除同名用户文件。
-            for target in created:
+            except Exception:
                 target.unlink(missing_ok=True)
-            raise
-        return {**{k: str(v) for k, v in paths.items()}, 'keyword': choice,
-                'hashes': {k: item[1] for k, item in files.items()}, 'stem': base}
+                raise
+        return {'workbook': str(target), 'keyword': choice, 'screened_sheet': SCREENED_SHEET if screened else None,
+                'hashes': {'workbook': report_hash}, 'stem': base}

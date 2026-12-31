@@ -26,6 +26,7 @@ MODULES_DIR = Path(__file__).resolve().parents[1]
 if str(MODULES_DIR) not in sys.path:
     sys.path.insert(0, str(MODULES_DIR))
 
+from shared.excel_inspect import is_product_source
 from shared.browser_runtime import assert_project_browser, get_debugger_address
 from shared.marketplaces import (
     amazon_location_text,
@@ -199,7 +200,7 @@ def normalize_asin(value: Any) -> str | None:
 
 def choose_source_sheet(workbook):
     for worksheet in workbook.worksheets:
-        if worksheet.title.endswith("数据源"):
+        if is_product_source(worksheet.title):
             return worksheet
     for name in ("数据源", "US", "DE", "UK", "Sheet1"):
         if name in workbook.sheetnames:

@@ -10,6 +10,7 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
 from shared import cell_image_embedding as xml
+from shared.excel_inspect import SCREENED_SHEET
 from shared.marketplaces import get_marketplace
 from shared.source_images import relations, worksheet
 from shared.source_columns import normalize_source_columns
@@ -63,7 +64,7 @@ def write_screened_copy(source, output, screening):
         raise ValueError('筛选副本必须使用新的文件路径，不能覆盖原件')
     book = load_workbook(source, read_only=True, data_only=True)
     try:
-        choices = [s for s in book if not any(w in s.title for w in ('评价', '评论'))
+        choices = [s for s in book if s.title.strip() != SCREENED_SHEET and not any(w in s.title for w in ('评价', '评论'))
                    and sum(str(c.value or '').strip() == 'ASIN' for c in s[1]) == 1]
         if len(choices) != 1:
             raise ValueError('筛选副本需要唯一含ASIN列的商品页')
