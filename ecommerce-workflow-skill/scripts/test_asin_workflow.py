@@ -11,7 +11,7 @@ from openpyxl import Workbook, load_workbook
 
 import asin_workflow
 from select_keyword_asins import ITEMS
-from shared.research_workflow import main, read_json, write_json, Workflow
+from shared.research_workflow import main, read_json, write_json, Workflow, sha
 
 
 class AsinWorkflowTests(unittest.TestCase):
@@ -25,10 +25,10 @@ class AsinWorkflowTests(unittest.TestCase):
         self.primary = self.asins[0]
         book = Workbook()
         sheet = book.active
-        sheet.append(['ASIN', '月销量', '价格(€)', '商品标题', '商品详情页链接'])
+        sheet.append(['ASIN', '月销量', '价格(€)', '商品标题', '商品详情页链接', '评分'])
         for i, asin in enumerate(self.asins):
             sales = 100 - i if i <= 10 else (0 if i == 11 else '-')
-            sheet.append([asin, sales, 9, '支架', f'https://www.amazon.de/dp/{asin}'])
+            sheet.append([asin, sales, 9, '支架', f'https://www.amazon.de/dp/{asin}', 4.5])
         sheet.append([self.asins[1], 500])
         sheet.append(['INVALID', 100])
         book.save(self.source)
@@ -38,6 +38,10 @@ class AsinWorkflowTests(unittest.TestCase):
                            matches={a: dict.fromkeys(ITEMS, 90 if i < 10 else 99)
                                     for i, a in enumerate(self.asins) if 1 <= i <= 10})
         write_json(self.scores, self.review)
+        self.screening = self.root / 'screening.json'
+        self.cleaning = dict(main=self.primary, site='DE', source_sha256=sha(self.source),
+                             decisions={a: dict(status='保留', reason='用途和结构可比') for a in self.asins})
+        write_json(self.screening, self.cleaning)
 
     def invoke(self, action, *args):
         argv = ['run_research.py', action, '--run-dir', str(self.batch), *map(str, args)]
@@ -48,10 +52,15 @@ class AsinWorkflowTests(unittest.TestCase):
         with patch.object(asin_workflow, 'find_competitors') as find, patch.object(Workflow, 'drive') as drive:
             self.assertEqual(self.invoke('start', '--products', self.source, '--asin', self.primary,
                                          '--scope', 'select'), 2)
+            task = read_json(self.batch / 'next-task.json')
+            self.assertEqual(task['stage'], 'screening')
+            self.assertEqual(task['asins'], self.asins)
+            self.assertEqual(task['source_sha256'], sha(self.source))
+            self.assertFalse((self.batch / 'lists.json').exists())
             late = self.asins[10]
             self.review['matches'].pop(late)
             write_json(self.scores, self.review)
-            self.assertEqual(self.invoke('run', '--scores', self.scores), 2)
+            self.assertEqual(self.invoke('run', '--screening', self.screening, '--scores', self.scores), 2)
             self.assertEqual(read_json(self.batch / 'next-task.json')['pending'], [late])
             self.review['matches'][late] = dict.fromkeys(ITEMS, 99)
             write_json(self.scores, self.review)
@@ -92,6 +101,7 @@ class AsinWorkflowTests(unittest.TestCase):
     def test_marks_actual_lists_and_clears_template_highlights(self):
         self.assertEqual(self.invoke('start', '--products', self.source, '--asin', self.primary,
                                      '--scope', 'prepare', '--scores', self.scores,
+                                     '--screening', self.screening,
                                      '--product-name', '支架'), 0)
         pool = load_workbook(self.batch / 'candidates.xlsx')
         self.assertEqual(pool.active['B2'].font.color.rgb, 'FFFF0000')
@@ -143,6 +153,143 @@ class AsinWorkflowTests(unittest.TestCase):
             self.assertEqual(self.invoke('run'), 2)
             self.assertEqual(find.call_count, 1)
             self.assertEqual(read_json(self.batch / 'next-task.json')['stage'], 'recover_report')
+
+    def test_cleaned_market_and_scoring_share_the_same_retained_list(self):
+        excluded, uncertain, no_rating = self.asins[1], self.asins[10], self.asins[9]
+        book = load_workbook(self.source)
+        sheet = book.active
+        sheet['B3'] = 999999
+        sheet['F11'] = None
+        sheet.cell(1, 7, '品牌')
+        sheet.cell(3, 7, '不相关热销品牌')
+        book.save(self.source)
+        book.close()
+        original = self.source.read_bytes()
+        self.cleaning['source_sha256'] = sha(self.source)
+        self.cleaning['decisions'][excluded] = dict(status='排除', reason='产品功能和购买目的不同')
+        self.cleaning['decisions'][uncertain] = dict(status='不确定保留', reason='结构可能可替代', missing=['五点'])
+        write_json(self.screening, self.cleaning)
+        self.review['matches'].pop(excluded)
+        self.review['matches'].pop(uncertain)
+        self.review['excluded'] = {uncertain: '缺少结构证据，暂不能可靠评分'}
+        write_json(self.scores, self.review)
+        self.assertEqual(self.invoke('start', '--products', self.source, '--asin', self.primary,
+                                     '--scope', 'prepare', '--screening', self.screening,
+                                     '--scores', self.scores, '--product-name', '支架'), 0)
+        result = read_json(self.batch / 'lists.json')
+        self.assertNotIn(excluded, result['market_asins'])
+        self.assertNotIn(excluded, result['competitor_asins'])
+        self.assertNotIn('不相关热销品牌', result['scoring']['brand_selection']['brands'])
+        for asin in (uncertain, no_rating, self.asins[11], self.asins[12]):
+            self.assertIn(asin, result['market_asins'])
+            self.assertNotIn(asin, result['competitor_asins'])
+        from research_inputs import read_table
+        cleaned, _, _ = read_table(self.batch / 'AI自动筛选数据源.xlsx')
+        self.assertEqual(list(cleaned), result['market_asins'])
+        self.assertEqual(cleaned[uncertain]['AI筛选状态'], '不确定保留')
+        prepared, _, _ = read_table(self.batch / 'prepared.xlsx')
+        self.assertEqual(list(prepared), result['market_asins'])
+        self.assertEqual(self.source.read_bytes(), original)
+
+    def test_cleaning_precedes_market_detail_export_and_resume_uses_only_retained_asins(self):
+        book = load_workbook(self.source)
+        book.active.title = 'Competitor Analysis'
+        book.active['C1'] = '价格'
+        book.save(self.source)
+        book.close()
+        excluded = self.asins[1]
+        self.cleaning['source_sha256'] = sha(self.source)
+        self.cleaning['decisions'][excluded] = dict(status='排除', reason='用途不相同')
+        write_json(self.screening, self.cleaning)
+        self.review['matches'].pop(excluded)
+        write_json(self.scores, self.review)
+        self.assertEqual(self.invoke('start', '--ai-export', self.source, '--asin', self.primary,
+                                     '--site', 'DE', '--scope', 'prepare'), 2)
+        self.assertEqual(read_json(self.batch / 'next-task.json')['stage'], 'screening')
+        self.assertEqual(self.invoke('run', '--screening', self.screening), 2)
+        task = read_json(self.batch / 'next-task.json')
+        self.assertEqual(task['stage'], 'product_export')
+        self.assertNotIn(excluded, task['asins'])
+        self.assertEqual(self.invoke('run', '--product-export', self.source, '--scores', self.scores,
+                                     '--product-name', '支架'), 0)
+        self.assertNotIn(excluded, read_json(self.batch / 'lists.json')['competitor_asins'])
+
+    def test_accepted_cleaning_is_pinned_during_resume(self):
+        self.assertEqual(self.invoke('start', '--products', self.source, '--asin', self.primary,
+                                     '--scope', 'select', '--screening', self.screening), 2)
+        self.cleaning['decisions'][self.asins[1]]['status'] = '排除'
+        write_json(self.screening, self.cleaning)
+        self.assertEqual(self.invoke('run', '--scores', self.scores), 1)
+        self.assertFalse((self.batch / 'lists.json').exists())
+
+    def test_supplemented_star_rating_is_used_instead_of_original_placeholder(self):
+        details = self.root / 'details.xlsx'
+        book = load_workbook(self.source)
+        book.active['F3'] = 4.9
+        book.save(details)
+        book.active['F3'] = '-'
+        book.save(self.source)
+        book.close()
+        self.cleaning['source_sha256'] = sha(self.source)
+        write_json(self.screening, self.cleaning)
+        self.assertEqual(self.invoke('start', '--products', self.source, '--asin', self.primary,
+                                     '--scope', 'prepare', '--screening', self.screening,
+                                     '--product-export', details, '--scores', self.scores,
+                                     '--product-name', '支架'), 0)
+        from select_keyword_asins import read_candidates
+        candidates = {r['asin']: r for r in read_candidates(self.batch / 'candidates.xlsx')}
+        self.assertEqual(candidates[self.asins[1]]['rating'], 4.9)
+        self.assertIn(self.asins[1], read_json(self.batch / 'lists.json')['competitor_asins'])
+
+    def test_missing_main_is_fetched_before_screening_then_market_export_can_replace_it(self):
+        full_details = self.root / 'full-details.xlsx'
+        main_details = self.root / 'main-details.xlsx'
+        book = load_workbook(self.source)
+        book.save(full_details)
+        book.active.title = 'Competitor Analysis'
+        book.active['C1'] = '价格'
+        book.active.delete_rows(2)
+        book.save(self.source)
+        book.close()
+        book = Workbook()
+        book.active.append(['ASIN', '月销量', '价格', '评分', '商品标题'])
+        book.active.append([self.primary, 100, 9, 4.5, '主商品支架'])
+        book.save(main_details)
+        book.close()
+        self.cleaning['source_sha256'] = sha(self.source)
+        self.cleaning['decisions'].pop(self.primary)
+        write_json(self.screening, self.cleaning)
+        self.assertEqual(self.invoke('start', '--ai-export', self.source, '--asin', self.primary,
+                                     '--site', 'DE', '--scope', 'prepare'), 2)
+        self.assertEqual(read_json(self.batch / 'next-task.json')['asins'], [self.primary])
+        self.assertEqual(self.invoke('run', '--product-export', main_details), 2)
+        self.assertEqual(read_json(self.batch / 'next-task.json')['stage'], 'screening')
+        self.assertEqual(self.invoke('run', '--screening', self.screening), 2)
+        task = read_json(self.batch / 'next-task.json')
+        self.assertEqual(task['stage'], 'product_export')
+        self.assertEqual(task['asins'], self.asins)
+        self.assertEqual(self.invoke('run', '--product-export', full_details, '--scores', self.scores,
+                                     '--product-name', '支架'), 0)
+        self.assertEqual(read_json(self.batch / 'lists.json')['market_asins'], self.asins)
+
+    def test_all_zero_sales_keeps_market_and_reports_missing_brand_representative(self):
+        book = load_workbook(self.source)
+        book.active.cell(1, 7, '品牌')
+        for row in range(2, 15):
+            book.active.cell(row, 2, 0)
+            book.active.cell(row, 7, 'Generic')
+        book.save(self.source)
+        book.close()
+        self.cleaning['source_sha256'] = sha(self.source)
+        write_json(self.screening, self.cleaning)
+        self.assertEqual(self.invoke('start', '--products', self.source, '--asin', self.primary,
+                                     '--scope', 'select', '--screening', self.screening), 0)
+        result = read_json(self.batch / 'lists.json')
+        self.assertEqual(result['market_asins'], self.asins)
+        self.assertEqual(result['competitor_asins'], [self.primary])
+        brand = result['scoring']['brand_selection']['brands']['Generic']
+        self.assertIsNone(brand['representative_asin'])
+        self.assertIn('reason', brand)
 
 
 if __name__ == '__main__':

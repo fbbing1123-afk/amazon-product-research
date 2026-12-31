@@ -21,15 +21,17 @@ $runtime = Get-Content '.workflow-state/runtime.json' -Raw -Encoding UTF8 | Conv
 & $runtime.python scripts/run_research.py start --site US --scope competitor --competitor-asins B0HPKDSTS6/B0HLCKB86F --product-name 宠物鲜食机 --run-dir .workflow-state/runs/只分析
 ```
 
-- `--products` 使用用户商品表，跳过找竞品。表中需要唯一 ASIN 列，建议使用卖家精灵商品导出。以该表有效商品为样本。给出主 ASIN 时补入缺失的主商品。直接指定所需名单时可省略主 ASIN，保持用户顺序。只反查或只分析且已给名单时，可直接用名单启动。
+- `--products` 使用用户商品表，跳过找竞品。表中需要唯一ASIN列，自动选款先完成相关性清洗，以清洗保留商品为样本。给出主ASIN时补入缺失的主商品。明确指定全部所需名单时不强制重新筛选，可省略主ASIN。只反查或只分析且已给名单时，可直接启动。
 - `--asin` 默认使用 150 档报告，复用原始报告加 `--ai-export 文件.xlsx`。状态不明时先核对历史任务与下载，再用 `run --task-id` 或 `run --ai-export` 接回。站点以完整流程支持范围为准。
 - `select` 只输出三组名单和选款依据，`prepare` 再输出 `prepared.xlsx`，均不进入网页反查或评论下载。下一次可复用相同资料和评分，或用 `--source prepared.xlsx`。完整范围自动接入原调度。只补评价使用已填写的报告和 `--scope reviews`。
 
 准备阶段以 `selection.json` 记录批次，返回 2 时当前 Codex 读 `next-task.json` 继续，不让用户手动执行以下步骤。
 
-1. `product_export` 按待办里的 ASIN 和集合链接获取卖家精灵商品明细。检查实际站点及精确 ASIN，按需分批导出后合并为一张表。用 `run --run-dir 本批目录 --product-export 商品明细.xlsx` 交回。明细多出的商品不加入市场，`missing_details` 中的商品保留并核对必要缺项。
-2. `selection` 按[评分规则](ai_competitor.md)批量读取本批导出、已有证据和本地对照页，不逐条打开浏览器访问整批商品。缺五点或无法确定相关性的款保留在数据源并注明缺项。生成含main、weights、weight_reason、matches的评分JSON。无法可靠评分的有效销量候选在excluded中按ASIN写明原因，该字段仅表示未参与评分，不据此删除数据源商品。按全部已评分商品选前6款，再合并主商品和数量占比前三、月销量占比前三品牌的最高月销量代表ASIN。Generic正常参与。合并后同品牌保留最高月销量款，主商品始终保留。如果主商品并非该品牌最高销量款，同时保留这两款，其余同品牌款去除。未知品牌不互相合并，去重后不强行补满六款，最终按月销量降序排列。用户明确指定的名单优先，关键词反查规则保持。不能在反查9款已满时提前结束评估。用 `run --run-dir 本批目录 --scores 评分.json --product-name 产品简称` 交回。单独的 `product_name` 待办只需传入简称。
-3. 核对 `lists.json` 中的市场、反查和竞品名单，确认未将评分作为市场门槛。准备完成后同目录转入 `workflow.json`，继续照下文运行。两份检查点分别记录准备和实际业务进度。
+1. 主商品不在原表时，先按 `product_export` 待办只获取主商品明细，核对站点和精确ASIN。用 `run --run-dir 本批目录 --product-export 主商品明细.xlsx` 交回，供相关性判断使用。
+2. `screening` 按[相关性清洗](source_screening.md)批量读取全部有效商品的本地资料，按当前具体产品判断可替代性，不逐款访问网页。覆盖正销量、零销量和缺销量商品，记录保留、不确定保留或排除及依据。用 `run --run-dir 本批目录 --screening 清洗.json` 交回。原件保持，输出“AI自动筛选数据源”副本，明确排除商品不再进入补齐、市场或选款。
+3. 后续 `product_export` 只使用清洗保留名单批量补齐。检查站点及精确ASIN，按需分批导出后合并为一张表，再用 `run --product-export 商品明细.xlsx` 交回。明细额外商品不加入市场，未匹配商品记录在 `missing_details` 并保留。用户自带完整商品表时可直接使用其字段。
+4. `selection` 对保留且有正销量的候选按[评分规则](ai_competitor.md)填写main、weights、weight_reason和matches。无法可靠评分的在excluded中记录原因，保留市场样本并不自动加入竞品。竞品分析从同时具有有效亚马逊星级的已评分款取相似度前6款，再补数量及月销量占比前三品牌中的最高销量合格款。品牌排名按完整清洗样本统计，Generic参与，缺合格款记录原因。同品牌保留最高销量合格款，主商品始终保留，必要时同时保留同品牌代表。未知品牌不互相合并，不强行补满，最终按月销量降序排列。用户指定名单优先，关键词反查沿用原规则。不能因反查名额已满而漏判后续候选。用 `run --run-dir 本批目录 --scores 评分.json --product-name 产品简称` 交回。
+5. 核对 `lists.json` 中的清洗记录、市场、反查及竞品名单。星级、零销量或低分不裁剪相关市场样本，已排除商品不重入。准备完成后同目录转入 `workflow.json`，继续下文业务流程。两份检查点分别记录准备和实际业务进度。
 
 生成数据源时按 ASIN 整行标记。明确指定的主商品用红字、无底色，候选表也用红字。其余商品进入竞品分析用橙底，仅进入拓展流量词用黄底，未入选无底色。未指定主商品时不推断主款。颜色只用于查看，两组名单有交集时仍各自完整执行。
 

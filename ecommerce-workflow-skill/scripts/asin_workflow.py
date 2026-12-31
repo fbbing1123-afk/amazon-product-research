@@ -6,8 +6,9 @@ from run_ai_competitor import normalize_asin, run as find_competitors, validate_
 from select_keyword_asins import (DIMENSIONS, REVIEW_GUIDANCE, read_candidates, rank_candidates,
                                   review_pages, select_asins)
 from research_inputs import read_table, combine, write_candidates, write_report
+from product_screening import SCREENING_GUIDANCE, validate_screening, write_screened_copy
 from shared.asin_collection_links import build_collection_url, normalize_asins
-from shared.brand_selection import sort_asins_by_monthly_sales
+from shared.brand_selection import sort_asins_by_monthly_sales, select_top_brand_asins, competitor_ineligibility
 from shared.marketplaces import get_marketplace
 from shared.product_identity import site_from_product_url
 from shared.source_images import download_image, picture_bytes
@@ -59,7 +60,13 @@ def prepare(args):
         if state['manual']:
             raise ValueError('自带商品表模式不能替换为 AI 导出')
         state['source'] = str(args.ai_export.resolve())
-    for key in ('product_export', 'scores'):
+    if args.product_export:
+        if state.get('next_stage') == 'product_export':
+            state.pop('product_hash', None)
+            state['market_export_received'] = state.pop('product_export_scope', None) == 'market'
+        else:
+            state['market_export_received'] = True
+    for key in ('product_export', 'scores', 'screening'):
         path = getattr(args, key)
         if path:
             state[key] = str(path.resolve())
@@ -113,7 +120,7 @@ def prepare(args):
     needs_kw = needs_market or scope in ('keywords', 'select')
     needs_comp = scope in ('competitor', 'full', 'prepare', 'select')
     auto = (needs_kw and not state['keywords']) or (needs_comp and not state['competitors'])
-    if auto and not main:
+    if (auto or state.get('screening')) and not main:
         raise ValueError('自动评分需提供 --asin，或直接指定所需的 ASIN 名单')
     details = {}
     if state.get('product_export'):
@@ -125,12 +132,49 @@ def prepare(args):
         images.update({k: v for k, v in extra_images.items() if k in market and k not in images})
         if not set(details).intersection(market):
             raise ValueError('商品明细与本批商品没有重合')
-    if (main and main not in raw and main not in details) or (
-            needs_market and not state['manual'] and not details):
-        if main and main not in raw and main not in details:
-            state.pop('product_hash', None)
-        targets = market if needs_market else [main]
-        return wait('product_export', '按本批清单查询卖家精灵商品明细，核对主商品和站点，导出后用 run --product-export 接续。',
+    if main and main not in raw and main not in details:
+        state.pop('product_hash', None)
+        state['product_export_scope'] = 'main'
+        return wait('product_export', '先获取主商品明细供本批相关性判断，随后只补齐清洗保留名单。',
+                    asins=[main], collection=build_collection_url([main], site))
+    screening = None
+    if (auto or state.get('screening')) and not state.get('direct'):
+        if not state.get('screening'):
+            evidence = directory / 'screening-candidates.xlsx'
+            write_candidates(raw, combine(main, raw, details, site), images, evidence, main=main)
+            rows = read_candidates(evidence)
+            primary = next(r for r in rows if r['asin'] == main)
+            candidates = [dict(r, rank=i) for i, r in enumerate(
+                (r for r in rows if r['asin'] != main), 1)]
+            preview = review_pages(evidence, directory / 'screening-review', primary, candidates)
+            return wait('screening', SCREENING_GUIDANCE, source=state['source'],
+                        source_sha256=state['source_hash'], asins=list(raw),
+                        candidates=str(evidence), **preview)
+        screening_path = Path(state['screening'])
+        screening_hash = sha(screening_path)
+        if state.get('screening_hash') and screening_hash != state['screening_hash']:
+            raise ValueError('已验收的清洗决定发生变化，请使用新批次')
+        screening = validate_screening(read_json(screening_path), raw, main=main, site=site,
+                                      source_hash=state['source_hash'])
+        cleaned = directory / 'AI自动筛选数据源.xlsx'
+        if state.get('cleaned_source_hash'):
+            if not cleaned.exists() or sha(cleaned) != state['cleaned_source_hash']:
+                raise ValueError('清洗工作副本发生变化，请核对本批文件')
+        else:
+            write_screened_copy(Path(state['source']), cleaned, screening)
+        state.update(screening_hash=screening_hash, cleaned_source=str(cleaned),
+                     cleaned_source_hash=sha(cleaned))
+        write_json(directory / 'screening-result.json', screening)
+        write_json(checkpoint, state)
+        retained = set(screening['retained_asins'])
+        raw = {a: record for a, record in raw.items() if a in retained}
+        market = list(dict.fromkeys(([main] if main else []) + list(raw)))
+        state['market_asins'] = market
+        images = {a: data for a, data in images.items() if a in market}
+    if needs_market and not state['manual'] and not state.get('market_export_received'):
+        targets = market
+        state['product_export_scope'] = 'market'
+        return wait('product_export', '仅按清洗保留名单批量补齐商品明细，导出后用 run --product-export 接续。',
                     asins=targets, collection=build_collection_url(targets, site))
     products = combine(main, raw, details, site)
     state['missing_details'] = [a for a in market if details and a not in details and not state['manual']]
@@ -167,9 +211,14 @@ def prepare(args):
                         dimensions=DIMENSIONS, pending=missing, candidates=str(pool), **preview)
         if candidates:
             selected = select_asins(rows, main, matches, weights=review['weights'],
-                                    weight_reason=review.get('weight_reason'))
+                                    weight_reason=review.get('weight_reason'),
+                                    retained_asins=market, unscored_asins=exclusions)
         else:
-            selected = dict(keyword_asins=[main], competitor_asins=[main], shortfall=9, decisions=[])
+            eligible = {r['asin'] for r in rows if competitor_ineligibility(r) is None}
+            selected = dict(keyword_asins=[main], competitor_asins=[main], shortfall=9, decisions=[],
+                            brand_selection=select_top_brand_asins(rows, eligible_asins=eligible),
+                            competitor_ineligible={r['asin']: competitor_ineligibility(r)
+                                                   for r in rows if r['asin'] != main})
         selected['excluded'] = exclusions
     keywords = (state['keywords'] or selected.get('keyword_asins', [])) if needs_kw else []
     competitors = (state['competitors'] or selected.get('competitor_asins', [])) if needs_comp else []
@@ -181,7 +230,7 @@ def prepare(args):
     state.update(keyword_asins=keywords, competitor_asins=competitors)
     write_json(directory / 'lists.json', dict(market_asins=market, keyword_asins=keywords,
                competitor_asins=competitors, scoring=selected, skipped=skipped,
-               missing_details=state['missing_details']))
+               missing_details=state['missing_details'], screening=screening))
     if scope != 'select':
         if not state.get('name'):
             return wait('product_name', '根据主商品或用户指定名称确定产品简称，用 run --product-name 交回。')

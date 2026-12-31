@@ -129,6 +129,9 @@ def write_candidates(raw, products, images, output, *, main=None):
         fields = product_fields(record)
         for col, name in enumerate(headers[1:], 2):
             value = source.get(name)
+            if name in ('ASIN', '品牌', '品牌链接', '父ASIN', '月销量', '价格', '评分数', '评分', '上架时间'):
+                # 选款资格使用本批补齐后的实测字段，避免原表短横线掩盖已取得的星级或销量。
+                value = fields.get(name, record.get(name))
             if value in (None, ''):
                 value = fields.get(name, record.get(name))
             put(sheet.cell(index, col), value)

@@ -16,7 +16,8 @@ from openpyxl import load_workbook
 from PIL import Image, ImageDraw, ImageOps
 
 from append_main_product import set_cell, worksheet
-from shared.brand_selection import select_top_brand_asins, deduplicate_competitor_brands
+from shared.brand_selection import (select_top_brand_asins, deduplicate_competitor_brands,
+                                    competitor_ineligibility)
 from shared.source_images import scan_source_images
 from keyword_backfill.seller_sprite_keyword_tool import inspect_template, unique_asins
 
@@ -34,7 +35,7 @@ ITEMS = tuple(key for group in DIMENSIONS.values() for key in group)
 REVIEW_GUIDANCE = (
     "数据源筛选和选款默认批量读取本批导出、已有详情证据及本地图片，不逐条打开浏览器访问整批商品。"
     "先按标题粗筛，再结合已有五点、关键特征和图片按主商品实际用途细筛。"
-    "猫狗用途可迁移、尺寸不同或信息不足的商品保留，缺五点不触发逐款网页补采。"
+    "根据具体产品判断用途可迁移性、尺寸可比性，信息不足的商品不确定保留，缺五点不触发逐款网页补采。"
     "先核实主商品品类、消费者购买目的和必要兼容条件。依据购买动机一次性分配各子项权重，"
     "weights 合计10分，不适用项可为0，weight_reason 说明理由。同批共用权重。"
     "matches 逐款填写各项0到100的匹配度。8分表示加权匹配度80%，不能推算购买概率。"
@@ -73,6 +74,7 @@ def read_candidates(path: Path) -> list[dict]:
                 "row": number, "asin": asin, "price": row.get("价格"),
                 "sales": monthly_sales(row.get("月销量")), "name": row.get("核心产品名"),
                 "brand": row.get("品牌"),
+                "rating": row.get("评分"), "review_count": row.get("评分数"),
                 "features": row.get("关键特征概括"), "tags": row.get("标签"),
             })
             if spec_fields:
@@ -155,10 +157,17 @@ def checked_items(label, values, cap):
     return {key: Decimal(str(value)) for key, value in values.items()}
 
 
-def select_asins(rows, main, matches, count=9, *, weights, weight_reason=None):
+def select_asins(rows, main, matches, count=9, *, weights, retained_asins,
+                 weight_reason=None, unscored_asins=()):
     """优先按销量选够首轮竞品，名额有余再按相似度补选。主商品免评分。"""
     if not 1 <= count <= 9:
         raise ValueError("主商品占一个名额，另选 1 至 9 款竞品")
+    main = main.strip().upper()
+    retained = set(retained_asins)
+    unknown_retained = retained - {row['asin'] for row in rows}
+    if unknown_retained:
+        raise ValueError(f'清洗保留名单含表外 ASIN：{sorted(unknown_retained)}')
+    rows = [row for row in rows if row['asin'] in retained or row['asin'] == main]
     primary, candidates = rank_candidates(rows, main)
     caps = checked_items("本批权重", weights, 10)
     if sum(caps.values()) != 10:
@@ -168,6 +177,9 @@ def select_asins(rows, main, matches, count=9, *, weights, weight_reason=None):
     unknown = set(matches) - {r["asin"] for r in rows}
     if unknown:
         raise ValueError(f"评分含本批表外 ASIN：{sorted(unknown)}")
+    unscored = set(unscored_asins)
+    if unscored.intersection(matches):
+        raise ValueError('同一商品不能同时评分和标记无法评分')
     dimension_weights = {name: float(sum(caps[k] for k in keys)) for name, keys in DIMENSIONS.items()}
     totals, points = {}, {}
     for asin, raw in matches.items():
@@ -189,7 +201,8 @@ def select_asins(rows, main, matches, count=9, *, weights, weight_reason=None):
     fallback = sorted(reserves, key=totals.get, reverse=True)[:count - len(first_round)]
     selected = [primary["asin"], *first_round, *fallback]
     # 竞品分析从全部已评分候选中选，不受反查名额及首轮门槛影响。
-    ranked = sorted((r["asin"] for r in candidates if r["asin"] in totals),
+    ranked = sorted((r["asin"] for r in candidates if r["asin"] in totals
+                     and competitor_ineligibility(r) is None),
                     key=totals.get, reverse=True)
     decisions = []
     for row in candidates:
@@ -208,7 +221,9 @@ def select_asins(rows, main, matches, count=9, *, weights, weight_reason=None):
             "match_percent": float(total * 10) if total is not None else None,
             "points": points.get(asin), "reason": reason,
         })
-    brand_selection = select_top_brand_asins(rows)
+    eligible = {r['asin'] for r in rows if competitor_ineligibility(r) is None
+                and r['asin'] not in unscored}
+    brand_selection = select_top_brand_asins(rows, eligible_asins=eligible)
     competitor_candidates = list(dict.fromkeys([
         primary["asin"],
         *ranked[:6],
@@ -216,11 +231,13 @@ def select_asins(rows, main, matches, count=9, *, weights, weight_reason=None):
     ]))
     products = {row["asin"]: row for row in rows}
     competitor_asins = deduplicate_competitor_brands(
-        competitor_candidates, products, main_asin=primary["asin"])
+        competitor_candidates, products, main_asin=primary["asin"], main_occupies_brand=main in eligible)
     return {"main": primary["asin"], "keyword_asins": selected, "shortfall": count + 1 - len(selected),
             "competitor_asins": competitor_asins,
             "brand_duplicates_removed": [asin for asin in competitor_candidates if asin not in competitor_asins],
             "brand_selection": brand_selection,
+            "competitor_ineligible": {r['asin']: competitor_ineligibility(r) or '资料不足，未参与相似度评分'
+                                     for r in rows if r['asin'] != main and r['asin'] not in eligible},
             "weights": weights, "dimension_weights": dimension_weights, "weight_reason": weight_reason,
             "first_round_score": FIRST_ROUND_SCORE, "fallback_asins": fallback, "decisions": decisions}
 
@@ -272,6 +289,7 @@ def main():
     parser.add_argument("--ai-export", type=Path, required=True)
     parser.add_argument("--asin", required=True, help="主商品 ASIN")
     parser.add_argument("--scores", type=Path, help="Codex 提供的本批权重、判断依据和分项匹配度 JSON")
+    parser.add_argument("--screening", type=Path, help="本批相关性清洗决定，绑定原表指纹及全部 ASIN")
     parser.add_argument("--count", type=int, default=9, choices=range(1, 10), help="另选竞品数量，主 ASIN 固定排第一")
     parser.add_argument("--review-dir", type=Path, help="本批主图对照页及商品字段输出目录")
     parser.add_argument("--inspect-asin", help="仅补查本批中难以判断的一款商品详情，可为主商品")
@@ -301,13 +319,22 @@ def main():
             else:
                 result = {"main": primary, "candidates": candidates}
         else:
+            if not args.screening:
+                raise ValueError('自动选款需先提供 --screening 本批相关性清洗决定')
+            from product_screening import validate_screening
+            from shared.research_workflow import sha
+            screening = json.loads(args.screening.read_text(encoding='utf-8-sig'))
+            cleaned = validate_screening(screening, [r['asin'] for r in rows], main=args.asin.strip().upper(),
+                                         site=args.site or screening.get('site'), source_hash=sha(args.ai_export))
             review = json.loads(args.scores.read_text(encoding="utf-8-sig"))
             if not isinstance(review, dict) or review.get("main") != args.asin.strip().upper():
                 raise ValueError("评分文件的主 ASIN 与本批不符")
             if "scores" in review and "matches" not in review:
                 raise ValueError("旧评分文件使用固定分值，请按主商品重新确定权重并填写各项匹配度")
             result = select_asins(rows, args.asin, review.get("matches"), args.count,
-                                  weights=review.get("weights"), weight_reason=review.get("weight_reason"))
+                                  weights=review.get("weights"), weight_reason=review.get("weight_reason"),
+                                  retained_asins=cleaned['retained_asins'],
+                                  unscored_asins=review.get('excluded', {}))
             if args.output:
                 if result["shortfall"] == args.count:
                     raise ValueError("没有可选相似竞品，未写入反查名单")

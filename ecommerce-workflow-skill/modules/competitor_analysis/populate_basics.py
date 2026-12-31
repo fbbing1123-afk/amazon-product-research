@@ -25,7 +25,7 @@ from shared.worksheet_rows import insert_rows_preserving_merges
 from competitor_analysis.collect_basic_facts import normalize_value
 from competitor_analysis.collect_product_images import validate_asset
 from competitor_analysis.brand import fill_brand_row, resolve_brand
-from shared.brand_selection import select_top_brand_asins
+from shared.brand_selection import select_top_brand_asins, competitor_ineligibility
 from shared.selling_points import normalize_selling_points, validate_chinese_selling_points
 
 
@@ -142,10 +142,13 @@ def brand_rank_labels(worksheet, asins: list[str], fallback_products=None) -> di
             "asin": asin,
             "brand": values[headers["品牌"] - 1] if "品牌" in headers and headers["品牌"] - 1 < len(values) else None,
             "sales": values[headers["月销量"] - 1] if "月销量" in headers and headers["月销量"] - 1 < len(values) else None,
+            "rating": values[headers["评分"] - 1] if "评分" in headers and headers["评分"] - 1 < len(values) else None,
             "row": number,
         }
         rows.append(row)
-    result = select_top_brand_asins(rows)
+    # 排名按完整市场源计算，标签对应本次实际展示的品牌代表，兼容资格筛选后的次高销量款。
+    eligible = {r['asin'] for r in rows if r['asin'] in target_asins and competitor_ineligibility(r) is None}
+    result = select_top_brand_asins(rows, eligible_asins=eligible or target_asins)
     labels = {asin: label for asin, label in result["labels"].items() if asin in target_asins}
     # 数据源缺少品牌但网页补查拿到了品牌时，只补入本次商品，不改变其它商品的排名基础。
     for asin in asins:

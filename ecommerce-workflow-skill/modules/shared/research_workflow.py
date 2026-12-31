@@ -623,6 +623,7 @@ def main():
         command.add_argument('--product-export', type=Path, help='按 ASIN 匹配的商品明细导出')
         command.add_argument('--product-name', help='用于页签的产品简称')
         command.add_argument('--scores', type=Path, help='本批动态评分及排除原因')
+        command.add_argument('--screening', type=Path, help='覆盖本批全部商品的相关性清洗决定')
     accept = sub.add_parser('accept', help='只读验收AI或独立入口已完成的成果，再继续后续阶段')
     accept.add_argument('--stage', choices=STAGES, required=True)
     accept.add_argument('--result', type=Path, required=True)
@@ -640,7 +641,7 @@ def main():
             preparing = (args.run_dir / 'selection.json').exists() and not (args.run_dir / 'workflow.json').exists()
             if args.action == 'start' and args.source:
                 if (preparing or args.scope not in SCOPES or args.asin or args.products or args.ai_export
-                        or args.keyword_asins or args.competitor_asins or args.scores or args.product_export
+                        or args.keyword_asins or args.competitor_asins or args.scores or args.product_export or args.screening
                         or args.product_name or args.task_id):
                     raise ValueError('已填模板与新选款入口分开使用，请核对来源、范围与批次目录')
                 workflow = new_run(args.source, args.run_dir, args.scope, args.site, args.postal_code)

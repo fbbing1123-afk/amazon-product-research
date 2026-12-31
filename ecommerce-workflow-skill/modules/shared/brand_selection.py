@@ -5,6 +5,8 @@ import re
 from collections import defaultdict
 from typing import Any, Iterable
 
+from shared.marketplaces import parse_market_number, parse_amazon_rating
+
 
 PLACEHOLDER_BRANDS = {
     "",
@@ -46,12 +48,28 @@ def _row_value(row: dict[str, Any], *keys: str) -> Any:
     return None
 
 
-def select_top_brand_asins(rows: Iterable[dict[str, Any]], top_n: int = 3) -> dict[str, Any]:
+def competitor_ineligibility(row: dict[str, Any]) -> str | None:
+    """自动竞品必须有正月销量和有效五星评分，评论数量不代替星级。"""
+    sales = sales_value(_row_value(row, "sales", "月销量", "monthly_sales"))
+    if sales is None or sales <= 0:
+        return "月销量缺失或不大于零"
+    value = _row_value(row, "rating", "评分")
+    rating = parse_market_number(value)
+    if rating is None:
+        rating = parse_amazon_rating(value)
+    if rating is None or not 0 < rating <= 5:
+        return "亚马逊星级评分缺失或无效"
+    return None
+
+
+def select_top_brand_asins(rows: Iterable[dict[str, Any]], top_n: int = 3, *,
+                          eligible_asins: Iterable[str] | None = None) -> dict[str, Any]:
     """取数量前三和销量前三品牌，并为每个品牌选择月销量最高的 ASIN。
 
     rows 中至少应包含 asin/ASIN；品牌和月销量支持 AI 竞品表、数据源表的中英文别名。
     同指标时沿用数据源行顺序，避免每次运行结果跳动。
     """
+    allowed = set(eligible_asins) if eligible_asins is not None else None
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     unique_rows: dict[str, dict[str, Any]] = {}
     for index, raw in enumerate(rows):
@@ -110,14 +128,15 @@ def select_top_brand_asins(rows: Iterable[dict[str, Any]], top_n: int = 3) -> di
         ranks = rank_by_brand.get(brand)
         if not ranks:
             continue
-        # 有销量优先；都缺失时保留原表顺序，确保仍能补入该品牌代表款。
+        # 品牌排名使用完整清洗样本，代表款另外遵守竞品资格，不用第四名品牌顶替。
+        eligible = [item for item in summary["items"] if allowed is None or item["asin"] in allowed]
         representative = sorted(
-            summary["items"],
+            eligible,
             key=lambda item: (item["sales"] is None, -(item["sales"] or 0), item["row"]),
-        )[0]
-        asin = representative["asin"]
-        if asin not in selected_asins:
-            selected_rows.append(representative)
+        )
+        asin = representative[0]["asin"] if representative else None
+        if asin is not None and asin not in selected_asins:
+            selected_rows.append(representative[0])
             selected_asins.add(asin)
         parts = []
         rank_words = ("零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十")
@@ -125,7 +144,8 @@ def select_top_brand_asins(rows: Iterable[dict[str, Any]], top_n: int = 3) -> di
             parts.append(f"数量占比第{rank_words[ranks['quantity']]}")
         if "sales" in ranks:
             parts.append(f"月销量占比第{rank_words[ranks['sales']]}")
-        labels[asin] = f"{brand}（{'/'.join(parts)}）"
+        if asin is not None:
+            labels[asin] = f"{brand}（{'/'.join(parts)}）"
         brand_details[brand] = {
             "quantity_rank": ranks.get("quantity"),
             "sales_rank": ranks.get("sales"),
@@ -133,6 +153,8 @@ def select_top_brand_asins(rows: Iterable[dict[str, Any]], top_n: int = 3) -> di
             "count": summary["count"],
             "sales_total": summary["sales_total"],
         }
+        if asin is None:
+            brand_details[brand]["reason"] = "本品牌没有满足正月销量、有效亚马逊星级和可用分析资料条件的代表款"
 
     selected_rows.sort(
         key=lambda item: (item["sales"] is None, -(item["sales"] or 0), item["row"])
@@ -161,11 +183,13 @@ def sort_asins_by_monthly_sales(asins: Iterable[str], products: dict[str, dict[s
 
 def deduplicate_competitor_brands(
     asins: Iterable[str], products: dict[str, dict[str, Any]], *, main_asin: str,
+    main_occupies_brand: bool = True,
 ) -> list[str]:
     """合并自动名单后同品牌只留最高销量款，主商品始终额外保留。
 
     品牌代表款已在调用方加入，因此其销量高于同品牌的其它候选。
     未知品牌不合并，以免把无法确认品牌的不同商品误删。
+    主商品缺少竞品资格时，可由调用方指定不占该品牌合格代表名额。
     """
     main_asin = str(main_asin).strip().upper()
     ordered = sort_asins_by_monthly_sales(asins, products)
@@ -175,6 +199,6 @@ def deduplicate_competitor_brands(
         key = brand.casefold() if brand else None
         if key is None or key not in seen or asin == main_asin:
             selected.append(asin)
-            if key is not None:
+            if key is not None and (asin != main_asin or main_occupies_brand):
                 seen.add(key)
     return selected

@@ -13,7 +13,7 @@ from PIL import Image
 from select_keyword_asins import review_pages, rank_candidates, read_candidates, select_asins, write_template
 from shared.brand_selection import (
     normalize_brand, select_top_brand_asins, sort_asins_by_monthly_sales,
-    deduplicate_competitor_brands,
+    deduplicate_competitor_brands, competitor_ineligibility,
 )
 
 
@@ -32,7 +32,7 @@ class SelectionTests(unittest.TestCase):
         book = Workbook()
         ws = book.active
         ws.title = "Competitor Analysis"
-        ws.append(["月销量", "价格", "ASIN", "核心产品名", "图片", "父ASIN"])
+        ws.append(["月销量", "价格", "ASIN", "核心产品名", "图片", "父ASIN", "评分", "评分数"])
         self.main = "B000000000"
         self.competitors = [f"B0{i:08d}" for i in range(1, 13)]
         for i in reversed(range(12)):
@@ -41,6 +41,9 @@ class SelectionTests(unittest.TestCase):
         ws.append([300, "$20", self.competitors[1], "重复行"])
         ws.append(["--", "$20", "B099999999", "缺少销量"])
         ws.append([0, "$19", self.main, "主商品"])
+        for row in range(2, ws.max_row + 1):
+            ws.cell(row, 7, 4.5)
+            ws.cell(row, 8, 12)
         for row, color in [(2, "blue"), (13, "green"), (16, "red")]:
             path = self.root / f"{row}.png"
             Image.new("RGB", (60, 40), color).save(path)
@@ -63,6 +66,7 @@ class SelectionTests(unittest.TestCase):
 
     def select(self, matches, count=9, weights=STYLE):
         return select_asins(self.rows, self.main, matches, count, weights=weights,
+                            retained_asins={r['asin'] for r in self.rows},
                             weight_reason="模拟买家对产品造型与功能的不同偏好")
 
     def test_category_weights_change_primary_choice(self):
@@ -128,7 +132,8 @@ class SelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "表外"):
             self.select({"B099999998": FULL})
         with self.assertRaisesRegex(ValueError, "主商品"):
-            select_asins(self.rows, "B099999998", {}, weights=STYLE, weight_reason="按装饰需求选择")
+            select_asins(self.rows, "B099999998", {}, weights=STYLE,
+                         retained_asins={r['asin'] for r in self.rows}, weight_reason="按装饰需求选择")
         with self.assertRaises(ValueError):
             self.select({}, count=10)
 
@@ -185,10 +190,10 @@ class SelectionTests(unittest.TestCase):
             {"asin": "B000000005", "brand": "Generic", "sales": 1200, "row": 7},
         ]
         for row in rows:
-            row.update(rank=row['row'] - 1, price=20)
+            row.update(rank=row['row'] - 1, price=20, rating=4.5)
         result = select_asins(rows, 'B000000000', {
             'B000000001': FULL, 'B000000003': FULL,
-        }, weights=STYLE)
+        }, weights=STYLE, retained_asins={r['asin'] for r in rows})
         self.assertEqual(result['competitor_asins'], [
             'B000000005', 'B000000002', 'B000000003', 'B000000000'])
         self.assertEqual(result['brand_duplicates_removed'], ['B000000001'])
@@ -212,6 +217,69 @@ class SelectionTests(unittest.TestCase):
         products['B000000000']['sales'] = 200
         self.assertEqual(deduplicate_competitor_brands(products, products, main_asin='B000000000'), [
             'B000000000', 'B000000003', 'B000000005', 'B000000006'])
+
+    def test_excluded_sales_leader_cannot_return_through_brand_selection(self):
+        rows = [dict(asin=f'B0{i:08}', brand=brand, sales=sales, rating=rating, row=i + 2, price=20)
+                for i, (brand, sales, rating) in enumerate([
+                    ('主品牌', 0, None), ('排除品牌', 90000, 5),
+                    ('Generic', 800, 4.5), ('品牌甲', 700, 4.2), ('品牌乙', 600, 4),
+                    ('品牌乙', 0, None), ('品牌丙', 100, 4.9)])]
+        retained = {r['asin'] for r in rows} - {rows[1]['asin']}
+        result = select_asins(rows, self.main, {rows[3]['asin']: FULL}, weights=STYLE,
+                              retained_asins=retained)
+        self.assertNotIn(rows[1]['asin'], result['competitor_asins'])
+        self.assertNotIn('排除品牌', result['brand_selection']['brands'])
+        self.assertIn(rows[2]['asin'], result['competitor_asins'])
+        self.assertIn(self.main, result['competitor_asins'])
+        self.assertEqual(result['brand_selection']['brands']['品牌乙']['count'], 2)
+
+    def test_star_requirement_applies_to_scored_and_brand_candidates_only_for_competitors(self):
+        no_rating, zero_rating, too_high, valid = self.competitors[:4]
+        for row in self.rows:
+            row['rating'] = {no_rating: None, zero_rating: 0, too_high: 6}.get(row['asin'], 4.5)
+            row['review_count'] = 100
+            row['brand'] = 'Generic' if row['asin'] in (no_rating, valid) else None
+        result = self.select(dict.fromkeys((no_rating, zero_rating, too_high, valid), FULL))
+        for asin in (no_rating, zero_rating, too_high):
+            self.assertIn(asin, result['keyword_asins'])
+            self.assertNotIn(asin, result['competitor_asins'])
+        self.assertIn(valid, result['competitor_asins'])
+        self.assertEqual(result['brand_selection']['brands']['Generic']['representative_asin'], valid)
+        self.assertIn(self.main, result['competitor_asins'])
+
+    def test_top_brand_without_eligible_product_records_gap_without_promoting_fourth_brand(self):
+        rows = [dict(asin=f'B0{i:08}', brand=brand, sales=sales, rating=rating, row=i + 2, price=20)
+                for i, (brand, sales, rating) in enumerate([
+                    ('第一', 1000, None), ('第二', 900, 4.5), ('第三', 800, 4.5), ('第四', 100, 4.5)])]
+        selected = select_top_brand_asins(rows, eligible_asins={r['asin'] for r in rows
+                                                               if competitor_ineligibility(r) is None})
+        self.assertEqual(selected['sales'], ['第一', '第二', '第三'])
+        self.assertIsNone(selected['brands']['第一']['representative_asin'])
+        self.assertIn('reason', selected['brands']['第一'])
+        self.assertNotIn(rows[3]['asin'], selected['asins'])
+
+    def test_rating_parsing_accepts_stars_and_rejects_review_counts_and_invalid_numbers(self):
+        for rating in (4.5, '4,5', '4.5 out of 5 stars', '5つ星のうち4.5'):
+            self.assertIsNone(competitor_ineligibility(dict(sales=1, rating=rating)))
+        for rating in (None, '', '-', True, 0, -1, 6, '100', float('nan'), float('inf')):
+            self.assertIsNotNone(competitor_ineligibility(dict(sales=1, rating=rating, review_count=50)))
+        for sales in (0, None, -1):
+            self.assertIsNotNone(competitor_ineligibility(dict(sales=sales, rating=5)))
+
+    def test_unscored_uncertain_brand_representative_is_not_added(self):
+        for row in self.rows:
+            row['brand'] = 'Generic'
+        asin = self.competitors[0]
+        result = select_asins(self.rows, self.main, {}, weights=STYLE,
+                              retained_asins={r['asin'] for r in self.rows}, unscored_asins=[asin])
+        self.assertNotIn(asin, result['competitor_asins'])
+        self.assertIn('资料不足', result['competitor_ineligible'][asin])
+
+    def test_main_without_rating_does_not_displace_qualified_brand_representative(self):
+        rows = [dict(asin=self.main, brand='Generic', sales=1000, rating=None, row=2, price=20),
+                dict(asin=self.competitors[0], brand='Generic', sales=10, rating=4.5, row=3, price=20)]
+        result = select_asins(rows, self.main, {}, weights=STYLE, retained_asins={r['asin'] for r in rows})
+        self.assertEqual(result['competitor_asins'], [self.main, self.competitors[0]])
 
 
 if __name__ == "__main__":
