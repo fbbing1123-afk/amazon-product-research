@@ -48,7 +48,7 @@ Amazon已知确认页按[接入说明](ecommerce-workflow-skill/docs/amazon_chec
 
 ## 测试与版本
 
-固定20261127-test1包的改动、验证范围和同事测试步骤见[测试版说明](ecommerce-workflow-skill/docs/test_release_20261127.md)，本次新增功能见[统一调度说明](ecommerce-workflow-skill/docs/research_orchestration.md)及CHANGELOG，日常操作见使用指南。最终图片采用WPS单元格图片格式，请用WPS查看。12站支持指集合链接格式，当前完整业务主要验证美国站。新电脑需核验本机账号、插件及实际采集。
+固定20261127-test1包的改动、验证范围和同事测试步骤见[测试版说明](ecommerce-workflow-skill/docs/test_release_20261127.md)，本次新增功能见[统一调度说明](ecommerce-workflow-skill/docs/research_orchestration.md)及CHANGELOG，日常操作见使用指南。最终图片采用WPS单元格图片格式，请用WPS查看。[多站点配置](ecommerce-workflow-skill/docs/multi_marketplace.md)统一覆盖12站的链接、采集参数、邮编及报告币种，目标功能仍以站点页面和账号权限为准。当前完整真实业务主要验证美国站，其它站点尚未逐站完成整轮实跑。新电脑需核验本机账号、插件及实际采集。
 
 新构建的同事测试包不带Git历史、账号状态、其它业务表、业务截图、评价缓存或依赖目录；包含用户明确指定的模板（当前带示例商品及图片）。历史固定ZIP保持原内容，不随仓库更新。包内 `PACKAGE-MANIFEST.json` 标明源提交及文件SHA256。
 

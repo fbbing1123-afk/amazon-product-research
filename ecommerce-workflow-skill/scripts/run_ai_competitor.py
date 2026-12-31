@@ -19,24 +19,14 @@ sys.path.insert(0, str(SKILL_ROOT / "modules"))
 from shared.browser_runtime import assert_project_browser, CONFIG_PATH, get_cdp_url
 from shared.browser_tabs import track_task_page, complete_task_page, close_completed_task_page
 from shared.paths import filesystem_path
+from shared.marketplaces import SITE_RULES, normalize_site_code, get_marketplace
 
 
 AI_COMPETITOR_URL = "https://www.sellersprite.com/v3/ai-history/cl"
 DEFAULT_SITE = "US"
 DEFAULT_COMPETITOR_COUNT = 150
 
-SITE_LABELS = {
-    "US": "美国站",
-    "JP": "日本站",
-    "UK": "英国站",
-    "DE": "德国站",
-    "FR": "法国站",
-    "IT": "意大利",
-    "ES": "西班牙",
-    "CA": "加拿大",
-    "IN": "印度站",
-    "MX": "墨西哥",
-}
+SITE_LABELS = {code: item['ai_label'] for code, item in SITE_RULES.items()}
 
 COMPETITOR_COUNTS = (20, 30, 50, 75, 100, 150)
 TERMINAL_FAILURE_STATUSES = {
@@ -63,7 +53,7 @@ def normalize_asin(value: str) -> str:
 
 
 def validate_settings(site: str, competitor_count: int) -> tuple[str, int]:
-    site_code = site.strip().upper()
+    site_code = normalize_site_code(site)
     if site_code not in SITE_LABELS:
         raise ValueError(f"不支持的站点：{site}。可选：{', '.join(SITE_LABELS)}")
     if competitor_count not in COMPETITOR_COUNTS:
@@ -140,7 +130,8 @@ def _field_input(page, label: str):
     )
 
 
-def _select_option(page, field, option_text: str) -> None:
+def _select_option(page, field, option_text: str | tuple[str, ...]) -> str:
+    acceptable = (option_text,) if isinstance(option_text, str) else option_text
     field.scroll_into_view_if_needed()
     select = field.locator(
         "xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '),"
@@ -152,15 +143,16 @@ def _select_option(page, field, option_text: str) -> None:
     while time.monotonic() < deadline:
         for index in range(options.count()):
             option = options.nth(index)
-            if option.is_visible() and option.inner_text().strip() == option_text:
+            selected_text = option.inner_text().strip() if option.is_visible() else ''
+            if selected_text in acceptable:
                 option.click()
                 page.wait_for_timeout(200)
-                if field.input_value().strip() != option_text:
+                if field.input_value().strip() != selected_text:
                     raise FlowError(
                         f"下拉选项未生效：期望 {option_text!r}，实际 "
                         f"{field.input_value()!r}"
                     )
-                return
+                return selected_text
         page.wait_for_timeout(100)
     raise FlowError(f"未找到可点击的下拉选项：{option_text}")
 
@@ -266,7 +258,7 @@ def prepare_form(
 
     site_field = _field_input(page, "选择站点")
     count_field = _field_input(page, "选择相关竞品数量")
-    _select_option(page, site_field, SITE_LABELS[site])
+    selected_site_label = _select_option(page, site_field, tuple(dict.fromkeys((SITE_LABELS[site], *get_marketplace(site).seller_sprite_labels))))
     _select_option(page, count_field, f"{competitor_count}个相关竞品")
 
     asin_input = page.locator('textarea[placeholder*="ASIN"]').first
@@ -285,7 +277,7 @@ def prepare_form(
         "variant_dedup": dedup.is_checked(),
     }
     expected = {
-        "site": SITE_LABELS[site],
+        "site": selected_site_label,
         "count": f"{competitor_count}个相关竞品",
         "asin": asin,
         "variant_dedup": True,
@@ -478,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
         description="生成卖家精灵 AI 找竞品报告并导出 Excel"
     )
     parser.add_argument("--asin", required=True, help="单个 B0 开头的 10 位 ASIN")
-    parser.add_argument("--site", default=DEFAULT_SITE, choices=SITE_LABELS)
+    parser.add_argument("--site", default=DEFAULT_SITE, type=normalize_site_code, choices=SITE_LABELS)
     parser.add_argument(
         "--competitor-count",
         type=int,

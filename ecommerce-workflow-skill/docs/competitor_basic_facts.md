@@ -4,18 +4,18 @@
 
 入口：`modules/competitor_analysis/collect_basic_facts.py`。
 
-本入口负责批量取数并输出 JSON，支持 ASIN 或美国站商品链接。默认读取基础三项和产品卖点，可按字段局部补取。不会修改原 Excel，不执行图片、评论或其它竞品分析阶段；基础三项尚未接到 `populate_basics.py` 的自动填表流程，卖点原文由竞品 Agent 按已有规则整理后交给该填表脚本。
+本入口负责批量取数并输出 JSON，支持 ASIN 或[已配置站点](multi_marketplace.md)的商品链接。可用 `--site 日本站` 等参数明确指定，省略时读取商品源及输入链接，邮编自动取对应配置。默认读取基础三项和产品卖点，可按字段局部补取。不会修改原 Excel，不执行图片、评论或其它竞品分析阶段。卖点原文由主智能体按已有规则整理后交给基础填表入口。
 
 ## 字段口径
 
 | 结果字段 | Excel 数据源列 | 缺失时读取的插件标签 |
 | --- | --- | --- |
 | `monthly_sales` | 月销量 | 近30天销量(父体) |
-| `price` | 价格($) | 价格 |
+| `price` | 价格(本批币种) | 价格 |
 | `listed_at` | 上架时间 | 上架时间 |
 | `selling_points` | 产品卖点 | Amazon 商品页 About this item |
 
-网页补取沿用用户确认的卖家精灵插件口径。插件销量属于近30天估算指标，不改用子体 `600+` 等购买量区间；价格不使用 Prime 价格、均价或划线价。日期输出为 `YYYY-MM-DD`。当前入口仅支持美国站，币种为 USD，避免跨站价格混入美元列。
+网页补取沿用用户确认的卖家精灵插件口径。插件销量属于近30天估算指标，不改用子体 `600+` 等购买量区间。价格不使用 Prime 价格、均价或划线价。日期输出为 `YYYY-MM-DD`。输出记录本批实际站点和货币代码，原币种金额不作汇率换算。页面ASIN及站点必须同时一致。
 
 ## 使用方法
 
@@ -28,9 +28,9 @@ python modules/competitor_analysis/collect_basic_facts.py B000TEST01 B000TEST02 
 示例 ASIN 为占位符，实际执行时换成用户给出的 ASIN 或商品链接。
 
 - 可一次传入多个商品，重复 ASIN 自动去重。
-- 默认读取 `.workflow-state/sellersprite/browser-config.json` 的实际端口；尚无端口记录时兼容9223。先运行项目浏览器启动器，它会自动跳过占用端口；也可用 `--cdp` 显式指定地址。不会自动新建浏览器配置或改登录信息。
+- 默认读取 `.workflow-state/sellersprite/browser-config.json` 的实际端口。配置缺失时先运行项目浏览器启动器，不回落到猜测端口。也可用 `--cdp` 显式指定已经核验的项目地址。
 - 有多个数据源页时，用 `--source-sheet "具体页名"` 指定。
-- `--source-only` 只检查 Excel，不连接浏览器。
+- `--source-only` 只检查 Excel，不读取浏览器配置或连接浏览器。仅实际需要网页补取时才解析浏览器地址并核验身份。
 - 只补产品卖点时追加 `--fields selling_points`；只取原基础三项时追加 `--fields monthly_sales price listed_at`。
 - `--timeout` 指定等待插件数据的秒数，默认25秒，可设1～60秒。
 

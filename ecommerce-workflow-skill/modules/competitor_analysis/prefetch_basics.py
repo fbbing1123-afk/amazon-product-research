@@ -46,7 +46,7 @@ def source_candidates(workbook, asins, site='US'):
                 fields['price']=prices[0]
     finally:
         book.close()
-    result=read_source(workbook,asins,name,fields)
+    result=read_source(workbook,asins,name,fields,site=site)
     book=load_workbook(workbook,read_only=True,data_only=True)
     try:
         sheet=book[name]
@@ -94,8 +94,7 @@ async def collect_same_page(page, asin, candidates):
             expand = page.get_by_role('button', name='See more About this item', exact=True)
             if await expand.count()==1 and await expand.is_visible() and await expand.get_attribute('aria-expanded')!='true':
                 await expand.click(timeout=3000)
-            if re.search('About this item', await root.inner_text(timeout=3000), re.I):
-                value = normalize_selling_points(await root.locator('li').all_inner_texts())
+            value = normalize_selling_points(await root.locator('li').all_inner_texts())
         observation['fields']['selling_points'] = {'value':value,'raw':value,'label':'About this item','source':'amazon_product_page'}
     if asin_from_input(page.url)!=asin:
         raise ValueError('读取竞品证据时页面ASIN发生变化')
@@ -137,7 +136,8 @@ def refresh_basic_cells(workbook, output, products):
                 from competitor_analysis.brand import resolve_brand
                 updates[f'{get_column_letter(column)}{brand_rows[0].row}']=resolve_brand({},product.get('brand'))
             for field, names in labels.items():
-                matches = [c for row in sheet.iter_rows(min_col=1,max_col=2) for c in row if str(c.value or '').strip() in names]
+                matches = [c for row in sheet.iter_rows(min_col=1,max_col=2) for c in row
+                           if str(c.value or '').strip() in names or (field == 'price' and re.fullmatch(r'价格(?:\([^)]*\))?', str(c.value or '').strip()))]
                 value = product.get('fields',{}).get(field,{}).get('value')
                 if len(matches)!=1 or value is None:
                     raise ValueError(f'{asin}的{names[0]}缺失或定位不唯一')

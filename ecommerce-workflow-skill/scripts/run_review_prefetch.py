@@ -28,7 +28,7 @@ from shared.browser_runtime import assert_project_browser, get_cdp_url
 from shared.amazon_access import AmazonAccessRequired, ensure_amazon_access_async, pending_amazon_access_page
 from shared.quality_gates import validate_category_research, validate_zip_package
 from shared.asin_collection_links import infer_workbook_site
-from shared.marketplaces import get_marketplace
+from shared.marketplaces import get_marketplace, normalize_site_code, MARKETPLACES
 from shared.product_identity import product_asin as asin_from_input, product_url
 
 
@@ -141,7 +141,7 @@ async def execute(args):
                     market_input = args.workbook
                     if not args.skip_metrics:
                         log('metrics_started')
-                        result = await asyncio.to_thread(refresh_summary, args.workbook, directory/'01-metrics.xlsx', directory/'market')
+                        result = await asyncio.to_thread(refresh_summary, args.workbook, directory/'01-metrics.xlsx', directory/'market', site=args.site)
                         manifest['metrics'] = result
                         market_input = Path(result['output'])
                         log('metrics_finished', sample_count=result['sample_count'])
@@ -255,7 +255,7 @@ def main():
     parser.add_argument('--skip-metrics', action='store_true', help='定点恢复时复用已完成的整体指标')
     parser.add_argument('--max-downloads', type=int, default=2, help='同时开页及导出的商品上限，默认2；完成后再补下一个')
     parser.add_argument('--download-timeout', type=float, default=600, help='每商品总等待上限；连续180秒无新进度提前退出')
-    parser.add_argument('--site', choices=['US','UK','DE','FR','CA'])
+    parser.add_argument('--site', type=normalize_site_code, choices=MARKETPLACES)
     parser.add_argument('--postal-code')
     parser.add_argument('--cdp', default=get_cdp_url())
     parser.add_argument('--product-image-display', choices=['fit','original'], default='original', help='默认原尺寸浮动放置，控制表内显示尺寸')

@@ -1248,7 +1248,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--skip-screenshot", action="store_true", help="不调用截图脚本，直接使用项目目录中已有 PNG 插入 Excel")
     parser.add_argument("--keep-run-artifacts", action="store_true", help="保留本次运行的 PNG 和调试缓存")
     parser.add_argument("--ppc-bid-mode", choices=("latest-week", "latest-month", "peak-period"), default="latest-week", help="默认取最新周 PPC；可选最新月或旧旺季区间逻辑")
-    parser.add_argument("--site", default="US", help="Marketplace site code, for example US, DE, UK, CA or FR")
+    parser.add_argument("--site", default="US", help="配置中的站点代码或中文名称，例如JP、日本站、UK")
     parser.add_argument("--amazon-postal-code", help="Override the marketplace default Amazon postal code")
     parser.add_argument(
         "--keyword",

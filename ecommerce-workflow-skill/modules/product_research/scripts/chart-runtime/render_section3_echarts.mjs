@@ -2,6 +2,7 @@
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { num, inferCurrencySymbol } from './marketplace_currency.mjs';
 
 const require = createRequire(import.meta.url);
 const runtimeDir = path.dirname(fileURLToPath(import.meta.url));
@@ -81,12 +82,6 @@ const GREEN = "#00A050";
 const COLORS = ["#4472C4", "#ED7D31", "#FFC000", "#70AD47", "#5B9BD5", "#A5A5A5"];
 const FONT = '"Microsoft YaHei", "Noto Sans SC", Arial, sans-serif';
 
-function num(value, fallback = 0) {
-  if (value === null || value === undefined || value === "") return fallback;
-  const parsed = Number(String(value).replace(/[$€£¥￥,%\s,]/g, ""));
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
 function fieldValue(row, baseName, exactNames = []) {
   for (const name of exactNames) {
     if (Object.prototype.hasOwnProperty.call(row, name)) return row[name];
@@ -120,18 +115,6 @@ function metricValue(row, metric) {
     ]));
   }
   return num(row[metric]);
-}
-
-function inferCurrencySymbol(records) {
-  for (const row of records) {
-    for (const key of Object.keys(row)) {
-      const match = String(key).match(/\(([$€£¥￥])\)/);
-      if (match && (String(key).includes("\u4ef7\u683c") || String(key).includes("\u9500\u552e\u989d"))) {
-        return match[1];
-      }
-    }
-  }
-  return "$";
 }
 
 function grouped(records, key, metric = null) {

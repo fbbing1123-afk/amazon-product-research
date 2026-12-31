@@ -7,7 +7,9 @@ from pathlib import Path
 from openpyxl import load_workbook
 
 
-SOURCE_SHEET_EXACT_NAMES = ("数据源", "US", "DE", "UK", "CA", "FR", "Sheet1")
+from shared.marketplaces import MARKETPLACES
+
+SOURCE_SHEET_EXACT_NAMES = ("数据源", *MARKETPLACES, "Sheet1")
 SOURCE_SHEET_SUFFIX = "数据源"
 
 

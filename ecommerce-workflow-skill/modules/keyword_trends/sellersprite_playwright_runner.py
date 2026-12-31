@@ -1281,6 +1281,11 @@ def extract_count_from_amazon_text(text: str) -> dict[str, Any]:
     if re.search(r"captcha|robot check|enter the characters|sorry, we just need to make sure|automated access", compact, re.I):
         return {"status": "blocked", "error": "Amazon 出现验证码或机器人校验"}
     patterns = [
+        # 日语及欧洲、拉美站点的原生结果数量，保留页面实际近似标记。
+        r"([\d,]+)\s*(?:件)?\s*(?:以上)?\s*のうち",
+        r"検索結果\s*[:：]?\s*([\d,]+)\s*(?:件|以上)",
+        r"(?:sur|di|de)\s+(?:plus de\s+|más de\s+|mais de\s+|oltre\s+)?([\d.,\s]+)\s+(?:résultats?|risultati|resultados?)",
+        r"(?:plus de\s+|más de\s+|mais de\s+|oltre\s+)?([\d.,\s]+)\s+(?:résultats?|risultati|resultados?)\s+(?:pour|per|para)",
         r"(\d+\s*-\s*\d+\s+of\s+)?(over\s+)?([\d,]+)\s+results?\s+for",
         r"\d+\s*-\s*\d+\s+von\s+([\d.,]+)\s+Ergebnissen?",
         r"von\s+(?:mehr\s+als\s+|über\s+)?([\d.,]+)\s+Ergebnissen?",
@@ -1313,7 +1318,7 @@ def extract_count_from_amazon_text(text: str) -> dict[str, Any]:
             "status": "success",
             "text": match.group(0).strip(),
             "count": count,
-            "isApproximate": bool(re.search(r"over|超过|约", match.group(0), re.I)),
+            "isApproximate": bool(re.search(r"over|超过|约|以上|plus de|más de|mais de|oltre|mehr als|über", match.group(0), re.I)),
         }
     return {"status": "failed", "error": "未找到 Amazon 搜索结果数量文本"}
 

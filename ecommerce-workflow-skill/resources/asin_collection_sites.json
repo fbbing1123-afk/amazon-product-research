@@ -5,17 +5,17 @@
   "path_and_query_prefix": "/s?rh=p_78:",
   "separator": "|",
   "sites": {
-    "US": {"label": "美国", "domain": "amazon.com"},
-    "JP": {"label": "日本", "domain": "amazon.co.jp"},
-    "UK": {"label": "英国", "domain": "amazon.co.uk"},
-    "DE": {"label": "德国", "domain": "amazon.de"},
-    "FR": {"label": "法国", "domain": "amazon.fr"},
-    "IT": {"label": "意大利", "domain": "amazon.it"},
-    "ES": {"label": "西班牙", "domain": "amazon.es"},
-    "CA": {"label": "加拿大", "domain": "amazon.ca"},
-    "IN": {"label": "印度", "domain": "amazon.in"},
-    "MX": {"label": "墨西哥", "domain": "amazon.com.mx"},
-    "BR": {"label": "巴西", "domain": "amazon.com.br"},
-    "AU": {"label": "澳洲", "domain": "amazon.com.au"}
+    "US": {"label": "美国", "domain": "amazon.com", "postal_code": "10001", "currency_symbol": "$", "currency_code": "USD", "currency_name": "美元", "aliases": ["USA", "America", "United States"], "ai_label": "美国站"},
+    "JP": {"label": "日本", "domain": "amazon.co.jp", "postal_code": "100-0001", "currency_symbol": "¥", "currency_code": "JPY", "currency_name": "日元", "aliases": ["Japan"], "ai_label": "日本站"},
+    "UK": {"label": "英国", "domain": "amazon.co.uk", "postal_code": "B100AB", "currency_symbol": "£", "currency_code": "GBP", "currency_name": "英镑", "aliases": ["GB", "Britain", "Great Britain", "United Kingdom"], "ai_label": "英国站"},
+    "DE": {"label": "德国", "domain": "amazon.de", "postal_code": "10115", "currency_symbol": "€", "currency_code": "EUR", "currency_name": "欧元", "aliases": ["Germany"], "ai_label": "德国站"},
+    "FR": {"label": "法国", "domain": "amazon.fr", "postal_code": "75000", "currency_symbol": "€", "currency_code": "EUR", "currency_name": "欧元", "aliases": ["France"], "ai_label": "法国站"},
+    "IT": {"label": "意大利", "domain": "amazon.it", "postal_code": "00118", "currency_symbol": "€", "currency_code": "EUR", "currency_name": "欧元", "aliases": ["Italy"], "ai_label": "意大利"},
+    "ES": {"label": "西班牙", "domain": "amazon.es", "postal_code": "28001", "currency_symbol": "€", "currency_code": "EUR", "currency_name": "欧元", "aliases": ["Spain"], "ai_label": "西班牙"},
+    "CA": {"label": "加拿大", "domain": "amazon.ca", "postal_code": "M4Y1M7", "currency_symbol": "CA$", "currency_code": "CAD", "currency_name": "加元", "aliases": ["Canada"], "ai_label": "加拿大"},
+    "IN": {"label": "印度", "domain": "amazon.in", "postal_code": "110001", "currency_symbol": "₹", "currency_code": "INR", "currency_name": "印度卢比", "aliases": ["India"], "ai_label": "印度站"},
+    "MX": {"label": "墨西哥", "domain": "amazon.com.mx", "postal_code": "06000", "currency_symbol": "MX$", "currency_code": "MXN", "currency_name": "墨西哥比索", "aliases": ["Mexico"], "ai_label": "墨西哥"},
+    "BR": {"label": "巴西", "domain": "amazon.com.br", "postal_code": "01001-000", "currency_symbol": "R$", "currency_code": "BRL", "currency_name": "巴西雷亚尔", "aliases": ["Brazil"], "ai_label": "巴西"},
+    "AU": {"label": "澳洲", "domain": "amazon.com.au", "postal_code": "2000", "currency_symbol": "A$", "currency_code": "AUD", "currency_name": "澳元", "aliases": ["Australia", "澳大利亚", "澳大利亚站"], "ai_label": "澳洲"}
   }
 }

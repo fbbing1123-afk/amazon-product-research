@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import re
+import json
+import math
 import time
+import unicodedata
 import urllib.parse
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 
@@ -14,6 +18,8 @@ class Marketplace:
     amazon_domain: str
     postal_code: str
     currency_symbol: str
+    currency_code: str = "USD"
+    currency_name: str = "美元"
 
     @property
     def amazon_base_url(self) -> str:
@@ -27,66 +33,80 @@ class Marketplace:
         return f"{self.amazon_base_url}/s?k={urllib.parse.quote(keyword)}"
 
 
-MARKETPLACES: dict[str, Marketplace] = {
-    "US": Marketplace(
-        code="US",
-        seller_sprite_labels=("\u7f8e\u56fd\u7ad9", "\u7f8e\u56fd"),
-        amazon_domain="amazon.com",
-        postal_code="10001",
-        currency_symbol="$",
-    ),
-    "DE": Marketplace(
-        code="DE",
-        seller_sprite_labels=("\u5fb7\u56fd\u7ad9", "\u5fb7\u56fd"),
-        amazon_domain="amazon.de",
-        postal_code="10115",
-        currency_symbol="€",
-    ),
-    "UK": Marketplace(
-        code="UK",
-        seller_sprite_labels=("\u82f1\u56fd\u7ad9", "\u82f1\u56fd"),
-        amazon_domain="amazon.co.uk",
-        postal_code="B100AB",
-        currency_symbol="£",
-    ),
-    "CA": Marketplace(
-        code="CA",
-        seller_sprite_labels=("\u52a0\u62ff\u5927\u7ad9", "\u52a0\u62ff\u5927"),
-        amazon_domain="amazon.ca",
-        postal_code="M4Y1M7",
-        currency_symbol="CA$",
-    ),
-    "FR": Marketplace(
-        code="FR",
-        seller_sprite_labels=("\u6cd5\u56fd\u7ad9", "\u6cd5\u56fd"),
-        amazon_domain="amazon.fr",
-        postal_code="75000",
-        currency_symbol="€",
-    ),
+# 启动器、集合链接和全部采集模块共用同一份站点资料。
+SITE_RULES = json.loads((Path(__file__).resolve().parents[2] / "resources/asin_collection_sites.json").read_text(encoding="utf-8"))["sites"]
+MARKETPLACES = {
+    code: Marketplace(code, (item["label"] + "站", item["label"], *[a for a in item.get("aliases", []) if re.search(r"[\u4e00-\u9fff]", a)]),
+                      item["domain"], item["postal_code"], item["currency_symbol"], item["currency_code"], item["currency_name"])
+    for code, item in SITE_RULES.items()
+}
+SITE_ALIASES = {
+    alias.upper(): code for code, item in SITE_RULES.items()
+    for alias in (code, item["label"], item["label"] + "站", item["domain"], "www." + item["domain"], *item.get("aliases", []))
 }
 
-SITE_ALIASES = {
-    "USA": "US",
-    "AMERICA": "US",
-    "\u7f8e\u56fd": "US",
-    "\u7f8e\u56fd\u7ad9": "US",
-    "GERMANY": "DE",
-    "\u5fb7\u56fd": "DE",
-    "\u5fb7\u56fd\u7ad9": "DE",
-    "GB": "UK",
-    "GREAT BRITAIN": "UK",
-    "UNITED KINGDOM": "UK",
-    "BRITAIN": "UK",
-    "\u82f1\u56fd": "UK",
-    "\u82f1\u56fd\u7ad9": "UK",
-    "CANADA": "CA",
-    "CA": "CA",
-    "\u52a0\u62ff\u5927": "CA",
-    "\u52a0\u62ff\u5927\u7ad9": "CA",
-    "FRANCE": "FR",
-    "\u6cd5\u56fd": "FR",
-    "\u6cd5\u56fd\u7ad9": "FR",
-}
+
+def parse_market_number(value, site=None):
+    """读取导出的精确数字及本币金额，不把区间、缺值或无穷值当作零。"""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if math.isfinite(value) else None
+    text = unicodedata.normalize("NFKC", str(value)).strip()
+    tokens = {m.currency_symbol for m in MARKETPLACES.values()} | {m.currency_code for m in MARKETPLACES.values()} | {"US$", "CNY", "￥", "Rs.", "円"}
+    token_pattern = "|".join(re.escape(t) for t in sorted(tokens, key=len, reverse=True))
+    text = re.sub(rf"^(?:{token_pattern})\s*|\s*(?:{token_pattern})$", "", text, flags=re.I)
+    text = re.sub(r"\s+", "", text)
+    if not re.fullmatch(r"[+-]?\d[\d.,]*", text):
+        return None
+    comma_decimal = site is not None and get_marketplace(site).code in {"DE", "FR", "IT", "ES", "BR"}
+    if "," in text and "." in text:
+        text = text.replace(".", "").replace(",", ".") if text.rfind(",") > text.rfind(".") else text.replace(",", "")
+    elif "," in text:
+        if text.count(",") == 1 and len(text.rsplit(",", 1)[1]) in (1, 2):
+            text = text.replace(",", ".")
+        elif re.fullmatch(r"[+-]?\d{1,3}(?:,\d{3})+", text) or re.fullmatch(r"[+-]?\d{1,2}(?:,\d{2})*,\d{3}", text):
+            text = text.replace(",", "")
+        else:
+            return None
+    elif comma_decimal and re.fullmatch(r"[+-]?\d{1,3}(?:\.\d{3})+", text):
+        text = text.replace(".", "")
+    try:
+        result = float(text)
+        return result if math.isfinite(result) else None
+    except ValueError:
+        return None
+
+
+def parse_amazon_rating(value):
+    """按页面的五星评分句式读取分值，保留无法识别的空值。"""
+    text = unicodedata.normalize('NFKC', str(value if value is not None else '')).strip()
+    number = r'(?<![\d.,])([0-5](?:[.,]\d+)?)(?![\d.,])'
+    patterns = (
+        rf'{number}\s*(?:out of|von|sur|su|de)\s*5',
+        rf'5\s*つ星のうち\s*{number}',
+        rf'{number}\s*(?:颗星|顆星).*?5\s*(?:颗星|顆星)',
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, re.I)
+        if match:
+            rating = float(match[1].replace(',', '.'))
+            return rating if 0 <= rating <= 5 else None
+    return None
+
+
+def parse_amazon_review_count(value):
+    """评分总数兼容各站分组符，区间和缩略数量不冒充精确值。"""
+    text = unicodedata.normalize('NFKC', str(value if value is not None else '')).strip()
+    if re.search(r'[+~≈<>～]|\d\s*[-–—]\s*\d|\d\s*[kKmM万億亿]', text):
+        return None
+    parts = re.findall(r'\d+(?:[,.\s]\d+)*', text)
+    if len(parts) != 1:
+        return None
+    digits = parts[0].strip()
+    if not re.fullmatch(r'\d+|\d{1,3}(?:[,\.\s]\d{3})+|\d{1,2}(?:,\d{2})*,\d{3}', digits):
+        return None
+    return int(re.sub(r'\D', '', digits))
 
 
 def normalize_site_code(value: str | None) -> str:
@@ -146,11 +166,7 @@ def ensure_sellersprite_site(page: Any, site: str | None) -> dict[str, str]:
     except Exception:
         pass
 
-    state = None
-    for attempt in range(4):
-        try:
-            state = page.evaluate(
-                r"""({targetLabels, allLabels}) => {
+    selector_script = r"""({targetLabels, allLabels, targetSite, openSelector}) => {
           const normalize = (text) => String(text || '').replace(/\s+/g, ' ').trim();
           const isVisible = (el) => {
             if (!el) return false;
@@ -168,9 +184,10 @@ def ensure_sellersprite_site(page: Any, site: str | None) -> dict[str, str]:
             const currentText = normalize(marketInput.value || marketInput.getAttribute('value'));
             const currentIcon = marketSelect.querySelector('use')?.getAttribute('xlink:href') || '';
             const iconSite = currentIcon.replace(/^#icon-/, '').toUpperCase();
-            if (targetLabels.some(label => currentText === label || currentText.startsWith(label + ' ')) || iconSite === targetLabels[0]) {
+            if (currentText ? targetLabels.some(label => currentText === label || currentText.startsWith(label + ' ')) : iconSite === targetSite) {
               return { status: 'already-set', current: currentText || iconSite };
             }
+            if (!openSelector) return { status: 'mismatch', current: currentText || iconSite };
             const trigger = marketInput.closest('.el-select, .el-input, .market-select') || marketInput;
             trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
             trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
@@ -189,6 +206,7 @@ def ensure_sellersprite_site(page: Any, site: str | None) -> dict[str, str]:
             if (targetLabels.some(label => currentText === label || currentText.startsWith(label + ' '))) {
               return { status: 'already-set', current: currentText };
             }
+            if (!openSelector) return { status: 'mismatch', current: currentText };
             const trigger = standaloneMarketInput.closest('.el-select, [role="combobox"], .el-input') || standaloneMarketInput;
             trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
             trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
@@ -206,34 +224,40 @@ def ensure_sellersprite_site(page: Any, site: str | None) -> dict[str, str]:
           if (targetLabels.some(label => current.text === label || current.text.startsWith(label + ' '))) {
             return { status: 'already-set', current: current.text };
           }
+          if (!openSelector) return { status: 'mismatch', current: current.text };
           const trigger = current.el.closest('.el-select, [role="combobox"], button, [class*="site" i]') || current.el;
           trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
           trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
           trigger.click();
           return { status: 'opened', current: current.text };
-        }""",
-                {"targetLabels": list(target_labels), "allLabels": list(all_labels)},
-            )
-            break
-        except Exception as exc:
-            error_text = str(exc)
-            is_navigation_race = any(
-                marker in error_text
-                for marker in (
-                    "Execution context was destroyed",
-                    "navigation",
-                    "Target page, context or browser has been closed",
-                )
-            )
-            if not is_navigation_race or attempt == 3:
-                raise
+        }"""
+
+    def read_selector(open_selector):
+        for attempt in range(4):
             try:
-                page.wait_for_load_state("domcontentloaded", timeout=15_000)
-            except Exception:
-                pass
-            page.wait_for_timeout(700 + attempt * 300)
-    if state is None:
-        raise RuntimeError("SellerSprite marketplace selector could not be evaluated.")
+                return page.evaluate(selector_script, {
+                    "targetLabels": list(target_labels), "allLabels": list(all_labels),
+                    "targetSite": marketplace.code, "openSelector": open_selector,
+                })
+            except Exception as exc:
+                error_text = str(exc)
+                is_navigation_race = any(
+                    marker in error_text
+                    for marker in (
+                        "Execution context was destroyed",
+                        "navigation",
+                        "Target page, context or browser has been closed",
+                    )
+                )
+                if not is_navigation_race or attempt == 3:
+                    raise
+                try:
+                    page.wait_for_load_state("domcontentloaded", timeout=15_000)
+                except Exception:
+                    pass
+                page.wait_for_timeout(700 + attempt * 300)
+
+    state = read_selector(True)
     if state.get("status") == "already-set":
         return {"status": "already-set", "site": marketplace.code, "label": str(state.get("current") or "")}
     if state.get("status") == "not-found":
@@ -270,11 +294,17 @@ def ensure_sellersprite_site(page: Any, site: str | None) -> dict[str, str]:
     except Exception:
         pass
     page.wait_for_timeout(1200)
-    return {"status": "changed", "site": marketplace.code, "label": target_labels[0]}
+    # 点击后只读回查，不再次打开下拉或把失效点击视为切站成功。
+    for _ in range(10):
+        state = read_selector(False)
+        if state.get('status') == 'already-set':
+            return {"status": "changed", "site": marketplace.code, "label": str(state.get('current') or '')}
+        page.wait_for_timeout(300)
+    raise RuntimeError(f"卖家精灵切站后未确认目标站点 {marketplace.code}，当前值为 {state.get('current', '')}")
 
 
 def _matches_amazon_postal_code(text: str, postal_code: str) -> bool:
-    compact_text = re.sub(r"[^A-Z0-9]", "", str(text or "").upper())
+    compact_text = re.sub(r"[^A-Z0-9]", "", unicodedata.normalize('NFKC', str(text or "")).upper())
     compact_postal = re.sub(r"[^A-Z0-9]", "", str(postal_code or "").upper())
     sector = re.sub(r"[A-Z]{2}$", "", compact_postal)
     needles = tuple(dict.fromkeys(value for value in (compact_postal, sector) if len(value) >= 4))
@@ -483,6 +513,8 @@ def ensure_amazon_postal_code(page: Any, postal_code: str) -> dict[str, str]:
             change.click(timeout=5000)
             page.wait_for_timeout(700)
 
+        split_first = _first_visible_locator(page, '#GLUXZipUpdateInput_0')
+        split_second = _first_visible_locator(page, '#GLUXZipUpdateInput_1')
         postal_input = _first_visible_locator(
             page,
             "#GLUXZipUpdateInput, input[name='zipCode'], input[name='postalCode'], "
@@ -491,13 +523,20 @@ def ensure_amazon_postal_code(page: Any, postal_code: str) -> dict[str, str]:
             "input[aria-label*='Postleitzahl' i]",
             timeout=1000,
         )
-        if postal_input is None:
+        if split_first is not None and split_second is not None:
+            digits = re.sub(r'\D', '', postal_code)
+            if len(digits) != 7:
+                raise ValueError('日本站分段邮编需要7位数字')
+            split_first.fill(digits[:3], timeout=10000)
+            split_second.fill(digits[3:], timeout=10000)
+        elif postal_input is None:
             return {
                 "status": "failed",
                 "error": "Amazon postal-code input not visible",
                 "text": amazon_location_text(page),
             }
-        postal_input.fill(postal_code, timeout=10000)
+        else:
+            postal_input.fill(postal_code, timeout=10000)
         page.wait_for_timeout(300)
 
         apply_button = _first_visible_locator(
@@ -515,7 +554,7 @@ def ensure_amazon_postal_code(page: Any, postal_code: str) -> dict[str, str]:
                 "[id^='a-popover-content-'] .a-button-text",
                 re.compile(
                     r"^(Apply|Anwenden|Übernehmen|Speichern|Weiter|Appliquer|"
-                    r"Valider|Enregistrer|应用|确定|确认)$",
+                    r"Valider|Enregistrer|適用|変更|Aplicar|Applica|Salvar|应用|确定|确认)$",
                     re.I,
                 ),
             )
@@ -566,3 +605,63 @@ def ensure_amazon_postal_code(page: Any, postal_code: str) -> dict[str, str]:
         return result
     except Exception as exc:
         return {"status": "failed", "error": str(exc), "text": ""}
+
+
+async def ensure_amazon_postal_code_async(page, postal_code):
+    """在异步采集页设置本批邮编，兼容日本分段输入，成功必须回查顶部地址。"""
+    async def visible(selector):
+        candidates = page.locator(selector)
+        for index in range(await candidates.count()):
+            item = candidates.nth(index)
+            if await item.is_visible():
+                return item
+        return None
+
+    async def location():
+        node = await visible('#glow-ingress-line2, #nav-global-location-slot')
+        return str(await node.text_content() or '') if node is not None else ''
+
+    try:
+        text = await location()
+        if amazon_postal_code_matches(text, postal_code):
+            return {'status': 'already-set', 'text': text}
+        cookie = await visible('#sp-cc-accept, #sp-cc-rejectall-link')
+        if cookie is not None:
+            await cookie.click(timeout=3000)
+        entry = await visible('#nav-global-location-popover-link, #glow-ingress-block, #nav-global-location-slot')
+        if entry is None:
+            raise ValueError('没有找到配送地址入口')
+        await entry.click(timeout=10000)
+        await page.wait_for_timeout(700)
+        change = await visible('#GLUXChangePostalCodeLink')
+        if change is not None:
+            await change.click(timeout=5000)
+            await page.wait_for_timeout(700)
+        first = await visible('#GLUXZipUpdateInput_0')
+        second = await visible('#GLUXZipUpdateInput_1')
+        if first is not None and second is not None:
+            digits = re.sub(r'\D', '', postal_code)
+            if len(digits) != 7:
+                raise ValueError('日本站分段邮编需要7位数字')
+            await first.fill(digits[:3], timeout=5000)
+            await second.fill(digits[3:], timeout=5000)
+        else:
+            postal = await visible("#GLUXZipUpdateInput, input[name='zipCode'], input[name='postalCode']")
+            if postal is None:
+                raise ValueError('没有找到邮编输入框')
+            await postal.fill(postal_code, timeout=5000)
+        apply = await visible('#GLUXZipUpdate input.a-button-input, #GLUXZipUpdate button, #GLUXZipUpdate-announce')
+        if apply is None:
+            raise ValueError('没有找到邮编应用按钮')
+        await apply.click(timeout=5000)
+        for _ in range(48):
+            await page.wait_for_timeout(250)
+            confirm = await visible("#GLUXConfirmClose, #GLUXConfirmClose-announce, button[name='glowDoneButton'], input[name='glowDoneButton']")
+            if confirm is not None:
+                await confirm.click(timeout=5000)
+            text = await location()
+            if amazon_postal_code_matches(text, postal_code):
+                return {'status': 'success', 'text': text}
+        raise ValueError('设置后顶部配送邮编仍未匹配')
+    except Exception as exc:
+        return {'status': 'failed', 'error': str(exc), 'text': ''}

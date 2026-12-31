@@ -33,26 +33,45 @@ METRICS = {
 }
 
 
-def normalize_source_currency(workbook, records):
+def normalize_source_currency(workbook, records, site=None):
     """按商品链接站点统一本批统计货币标签，原工作簿和金额值保持。"""
     from shared.asin_collection_links import infer_workbook_site
-    from shared.marketplaces import get_marketplace
-    site, site_origin = infer_workbook_site(workbook)
+    from shared.marketplaces import get_marketplace, parse_market_number
+    detected, site_origin = infer_workbook_site(workbook)
+    if site:
+        site = get_marketplace(site).code
+        site_origin = 'explicit'
+    else:
+        site = detected
     from market_analysis.excel_market_report import infer_currency_symbol
     symbol = get_marketplace(site).currency_symbol if site_origin != 'default_us' else infer_currency_symbol(records)
     # 商品链接确定实际站点，模板残留货币表头仅在本批统计副本中规范，不改原源表及金额。
-    records = [{re.sub(r'\([^)]*\)$',f'({symbol})',str(k)) if any(str(k).startswith(p+'(') for p in ('价格','月销售额','子体销售额')) else k:v for k,v in row.items()} for row in records]
+    normalized = []
+    for row in records:
+        converted = {}
+        for key, value in row.items():
+            monetary = next((p for p in ('价格', '月销售额', '子体销售额') if re.fullmatch(re.escape(p) + r'(?:\([^)]*\))?', str(key))), None)
+            target = f'{monetary}({symbol})' if monetary else key
+            parsed = parse_market_number(value, site=site) if monetary else value
+            if monetary and target in converted:
+                if converted[target] is not None and parsed is not None and converted[target] != parsed:
+                    raise ValueError(f'{monetary}来源币种不唯一，不能混用')
+                if parsed is None:
+                    continue
+            converted[target] = parsed
+        normalized.append(converted)
+    records = normalized
     return records, site
 
 
-def prepare_inputs(workbook, output_dir):
+def prepare_inputs(workbook, output_dir, site=None):
     """只统计有效ASIN，排除模板尾部的空行，并保留统计来源。"""
     records = [row for row in read_rows(find_source_sheet(workbook))
                if re.fullmatch(r"[A-Z0-9]{10}", str(row.get("ASIN", "")).strip())]
     asins = [row["ASIN"] for row in records]
     if not asins or len(asins) != len(set(asins)):
         raise ValueError("有效ASIN为空或重复，停止统计")
-    records, site = normalize_source_currency(workbook, records)
+    records, site = normalize_source_currency(workbook, records, site=site)
     metrics = compute_metrics(records)
     metrics.update(site=site, source_asin_count=len(records))
     metrics["avg_revenue"] = metrics["total_revenue"] / metrics["sample_count"] if metrics["sample_count"] else 0
@@ -72,6 +91,8 @@ def fill_summary(worksheet, metrics):
         if len(matches) != 1:
             raise ValueError(f"整体销售指标标签不唯一：{label}")
         source = matches[0]
+        if '(' in label and metrics.get('currency_symbol'):
+            source.value = f"{plain_label}({metrics['currency_symbol']})"
         target = worksheet.cell(source.row, source.column + 1)
         if isinstance(target, MergedCell) or any(target.coordinate in area for area in worksheet.merged_cells.ranges):
             raise ValueError(f"{label}右侧与合并区域冲突：{target.coordinate}")
@@ -82,16 +103,18 @@ def fill_summary(worksheet, metrics):
     return written
 
 
-def refresh_summary(input_path, output, data_dir):
+def refresh_summary(input_path, output, data_dir, site=None):
     """本地统计并定点写入12项指标，不重存既有图片、评价或原生部件。"""
     if output.exists() or input_path.resolve() == output.resolve():
         raise ValueError('整体指标输出必须是新的独立文件')
     book = load_workbook(input_path, rich_text=True)
     try:
-        metrics = prepare_inputs(book, data_dir)
+        metrics = prepare_inputs(book, data_dir, site=site)
         sheet = next(s for s in book if s.title.endswith('市场调研'))
+        before_labels = {c.coordinate: c.value for row in sheet for c in row if isinstance(c.value, str)}
         locations = fill_summary(sheet, metrics)
         values = {addr: (sheet[addr].value, sheet[addr].number_format) for addr in locations.values()}
+        values.update({addr: (sheet[addr].value, None) for addr, original in before_labels.items() if sheet[addr].value != original})
         name = sheet.title
     finally:
         book.close()
@@ -126,6 +149,14 @@ def refresh_summary(input_path, output, data_dir):
                 row.insertBefore(cell, following) if following is not None else row.appendChild(cell)
             for child in list(cell.childNodes):
                 cell.removeChild(child)
+            if code is None:
+                cell.setAttribute('t', 'inlineStr')
+                node = element(cell, 'is')
+                text = element(node, 't')
+                text.appendChild(doc.createTextNode(str(value)))
+                node.appendChild(text)
+                cell.appendChild(node)
+                continue
             cell.setAttribute('t', 'n')
             node = element(cell, 'v')
             node.appendChild(doc.createTextNode(str(value)))
@@ -150,7 +181,8 @@ def refresh_summary(input_path, output, data_dir):
         try:
             for address, (value, code) in values.items():
                 cell = checked[name][address]
-                if abs(cell.value - value) > max(1, abs(value)) * 1e-12 or cell.number_format != code:
+                valid = cell.value == value if code is None else (abs(cell.value - value) <= max(1, abs(value)) * 1e-12 and cell.number_format == code)
+                if not valid:
                     raise ValueError(f'整体指标写入校验失败：{address}')
         finally:
             checked.close()
@@ -194,12 +226,13 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--chart-dir", type=Path)
+    parser.add_argument('--site', help='明确指定本批站点，否则按商品链接识别')
     args = parser.parse_args()
     if args.output and args.input.resolve() == args.output.resolve():
         raise ValueError("请使用独立输出文件")
     wb = load_workbook(args.input, rich_text=True)
     try:
-        metrics = prepare_inputs(wb, args.data_dir)
+        metrics = prepare_inputs(wb, args.data_dir, site=args.site)
         if args.output:
             worksheet = next(ws for ws in wb if ws.title.endswith("市场调研"))
             locations = fill_summary(worksheet, metrics)

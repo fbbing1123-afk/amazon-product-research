@@ -173,7 +173,8 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
                 panel=Mock(get_by_text=Mock(return_value=button))
                 tracker=Mock(state='completed',completed_path=Mock(return_value=Path(folder)/'source.xlsx'))
                 router=Mock(register=AsyncMock(return_value=tracker))
-                async def save(*args):
+                async def save(*args, **kwargs):
+                    self.assertEqual(kwargs.get('site'), 'US')
                     order.append('validate')
                     if fail:
                         raise ValueError('归属错误')
@@ -365,7 +366,7 @@ class BoundedPrefetchTests(unittest.IsolatedAsyncioTestCase):
                 return Mock(get_by_text=Mock(return_value=button), inner_text=AsyncMock(return_value='下载中...50%'))
             async def facts(page, asin, *args):
                 return {'asin':asin,'status':'complete','fields':{k:{'value':1} for k in ('monthly_sales','price','listed_at')}}
-            def metrics(*args):
+            def metrics(*args, **kwargs):
                 loop.call_soon_threadsafe(metrics_done.set)
                 return {'sample_count':4,'output':str(root/'metrics.xlsx')}
             async def capture(*args, **kwargs):

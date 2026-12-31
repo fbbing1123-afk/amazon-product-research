@@ -38,7 +38,8 @@ class SellerSpriteExportTests(unittest.TestCase):
     def test_input_site_and_dedicated_product_path(self):
         self.assertEqual(asin_from_input("b012345678"), self.asin)
         self.assertEqual(asin_from_input("https://www.amazon.com/title/dp/B012345678?th=1"), self.asin)
-        for invalid in ["https://www.amazon.ca/dp/B012345678", "https://www.amazon.com.evil.test/dp/B012345678", "https://www.amazon.com/s?k=B012345678"]:
+        self.assertEqual(asin_from_input("https://www.amazon.ca/dp/B012345678"), self.asin)
+        for invalid in ["https://www.amazon.com.evil.test/dp/B012345678", "https://www.amazon.com/s?k=B012345678"]:
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 asin_from_input(invalid)
 

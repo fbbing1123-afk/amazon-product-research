@@ -7,7 +7,6 @@ import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
-import re
 import sys
 import tempfile
 from urllib.parse import urlparse
@@ -15,7 +14,8 @@ from urllib.parse import urlparse
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from shared.product_identity import product_asin as asin_from_input
+from shared.product_identity import product_asin as asin_from_input, product_url, site_from_product_url, resolve_product_site
+from shared.marketplaces import get_marketplace, parse_amazon_rating, parse_amazon_review_count
 from review_research.download_sellersprite_reviews import now_iso, write_json
 
 IMAGE_HOSTS = {'m.media-amazon.com', 'images-na.ssl-images-amazon.com',
@@ -82,7 +82,7 @@ async def selected_asin(page):
 async def collect_main_image(page, asin, directory, timeout_ms=15000, postal_code=None, expected_url=None):
     """处理确认后读取当前选中ASIN主图，不重新触发评论下载。"""
     asin = asin_from_input(asin)
-    target_url = expected_url or f'https://www.amazon.com/dp/{asin}'
+    target_url = expected_url or product_url(asin, site_from_product_url(page.url))
     if is_amazon_access_url(page.url):
         await ensure_amazon_access_async(page, expected_url=target_url)
     if asin_from_input(page.url) != asin:
@@ -99,16 +99,19 @@ async def collect_main_image(page, asin, directory, timeout_ms=15000, postal_cod
         dynamic:el.getAttribute('data-a-dynamic-image'),src:el.getAttribute('src'),current:el.currentSrc,alt:el.alt})''')
     postal = page.locator('#glow-ingress-line2')
     postal_text = (await postal.inner_text()).strip() if await postal.count() == 1 else ''
-    from shared.marketplaces import amazon_postal_code_matches
+    from shared.marketplaces import amazon_postal_code_matches, ensure_amazon_postal_code_async
     if postal_code and not amazon_postal_code_matches(postal_text, postal_code):
-        raise ValueError(f'主图页面配送邮编不符：{postal_text}')
+        postal = await ensure_amazon_postal_code_async(page, postal_code)
+        if postal['status'] not in ('success', 'already-set'):
+            raise ValueError(f'主图页面配送邮编设置失败：{postal.get("error") or postal_text}')
+        postal_text = postal.get('text', '')
     rating_node = page.locator('#acrPopover')
     count_node = page.locator('#acrCustomerReviewText')
     rating_text = await rating_node.first.get_attribute('title') if await rating_node.count() else ''
     count_values = set(await count_node.all_inner_texts())
     count_text = next(iter(count_values)).strip() if len(count_values) == 1 else ''
-    rating = re.search(r'([0-5](?:\.\d+)?)\s+out of\s+5', rating_text or '')
-    count = re.fullmatch(r'\(?([\d,]+)\)?(?:\s+(?:ratings?|reviews?))?', count_text, re.I)
+    rating = parse_amazon_rating(rating_text)
+    count = parse_amazon_review_count(count_text)
     errors = []
     best = None
     for url in image_candidates(observation):
@@ -159,18 +162,19 @@ async def collect_main_image(page, asin, directory, timeout_ms=15000, postal_cod
               'image_url':url, 'image_path':str(path), 'sha256':digest, 'download_sha256':original_hash,
               'width':width, 'height':height, 'high_resolution':max(width,height)>=1000,
               'observed_at':now_iso(), 'postal_code_text':postal_text, 'alt':observation.get('alt'),
-              'rating':float(rating[1]) if rating else None,
-              'review_count':int(count[1].replace(',','')) if count else None}
+              'rating':rating, 'review_count':count}
     validate_asset(result, asin)
     return result
 
 
-async def collect_batch(asins, output_dir, endpoint, postal_code='10001'):
+async def collect_batch(asins, output_dir, endpoint, postal_code=None, site='US'):
     """独立图片入口，目标可以完全不在商品数据源里，失败页保留给用户。"""
     from playwright.async_api import async_playwright
+    site = get_marketplace(site).code
+    postal_code = postal_code or get_marketplace(site).postal_code
     output_dir.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix='product-images-', dir=output_dir)).resolve()
-    manifest = {'schema':'competitor-product-images.v1', 'products':{}}
+    manifest = {'schema':'competitor-product-images.v1', 'site':site, 'products':{}}
     async with async_playwright() as runtime:
         browser = await runtime.chromium.connect_over_cdp(assert_project_browser(endpoint), timeout=15000)
         context = browser.contexts[0]
@@ -183,14 +187,14 @@ async def collect_batch(asins, output_dir, endpoint, postal_code='10001'):
                     manifest['products'][asin] = {'asin':asin, 'status':'needs_user_action', 'error':str(error)}
                     write_json(directory/'images.json', manifest)
                     break
-            page = next((p for p in context.pages if re.search(r'/(?:dp|gp/product)/'+asin+r'(?:[/?]|$)', p.url)), None)
+            page = next((p for p in context.pages if p.url.split('?')[0].rstrip('/') == product_url(asin, site)), None)
             created = page is None
             if created:
                 page = track_task_page(await context.new_page(), '竞品高清主图')
             try:
                 if created:
-                    await goto_amazon_async(page, f'https://www.amazon.com/dp/{asin}')
-                result = await collect_main_image(page, asin, directory, postal_code=postal_code)
+                    await goto_amazon_async(page, product_url(asin, site))
+                result = await collect_main_image(page, asin, directory, postal_code=postal_code, expected_url=product_url(asin, site))
             except Exception as error:
                 result = {'asin':asin, 'status':'needs_user_action' if isinstance(error, AmazonAccessRequired) else 'failed',
                           'error':str(error), 'page_url':page.url}
@@ -207,15 +211,16 @@ async def collect_batch(asins, output_dir, endpoint, postal_code='10001'):
 
 
 def main():
-    from competitor_analysis.collect_basic_facts import asin_from_input as us_asin_from_input
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('items', nargs='+', help='ASIN或美国站商品链接，不要求在数据源中')
+    parser.add_argument('items', nargs='+', help='ASIN或已配置站点商品链接，不要求在数据源中')
+    parser.add_argument('--site')
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--cdp', default=get_cdp_url())
-    parser.add_argument('--postal-code', default='10001')
+    parser.add_argument('--postal-code')
     args = parser.parse_args()
-    return asyncio.run(collect_batch(list(dict.fromkeys(us_asin_from_input(v) for v in args.items)), args.output_dir, args.cdp,
-                                   args.postal_code))
+    site = resolve_product_site(args.items, args.site)
+    return asyncio.run(collect_batch(list(dict.fromkeys(asin_from_input(v) for v in args.items)), args.output_dir, args.cdp,
+                                   args.postal_code, site=site))
 
 
 if __name__ == '__main__':

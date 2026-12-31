@@ -386,7 +386,7 @@ def _main(power_hold_stack: ExitStack) -> int:
     parser.add_argument(
         "--site",
         default="AUTO",
-        help="SellerSprite/Amazon marketplace: AUTO, US, DE, UK, CA or FR; AUTO reads the source Amazon domain",
+        help="支持配置中的12个站点代码或中文名称，AUTO按商品链接识别",
     )
     parser.add_argument("--amazon-postal-code", help="Override the marketplace default Amazon delivery postal code")
     parser.add_argument("--keyword-backfill-export-file", help="Existing SellerSprite expand-keywords export .xlsx")

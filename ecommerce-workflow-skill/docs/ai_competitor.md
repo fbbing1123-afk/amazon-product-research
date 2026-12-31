@@ -13,7 +13,7 @@ $runtime = Get-Content -LiteralPath '.workflow-state/runtime.json' -Raw | Conver
 & $runtime.python scripts/run_ai_competitor.py --asin B0HC74BBHL
 ```
 
-默认美国站，选择「150个相关竞品」并开启变体去重。仅在用户指定其他数量时改档。可用站点为 `US JP UK DE FR IT ES CA IN MX`，数量可选 `20 30 50 75 100 150`。生成一次报告会使用卖家精灵额度。
+统一调度传入本批站点，独立入口省略 `--site` 时默认 US。选择「150个相关竞品」并开启变体去重。仅在用户指定其他数量时改档。入口读取[统一站点配置](multi_marketplace.md)，代码覆盖 `US JP UK DE FR IT ES CA IN MX BR AU`，数量可选 `20 30 50 75 100 150`。实际页面必须存在目标站点选项，缺失时保留具体故障并由当前AI恢复，不能切换其它国家。生成一次报告会使用卖家精灵额度。
 
 ```powershell
 & $runtime.python scripts/run_ai_competitor.py --asin B0HC74BBHL --site US --competitor-count 150 --output-dir .\outputs\ai-competitor

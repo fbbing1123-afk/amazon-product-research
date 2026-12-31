@@ -29,6 +29,28 @@ def site_from_product_url(value):
     return next(site.code for site in MARKETPLACES.values() if host in (site.amazon_domain, 'www.'+site.amazon_domain))
 
 
+def resolve_product_site(items=(), site=None, workbook=None):
+    """统一独立入口的站点推断，并拒绝把其它站点商品链接悄悄改写。"""
+    linked_sites = {site_from_product_url(v) for v in items if not re.fullmatch(r'[A-Z0-9]{10}', str(v).strip(), re.I)}
+    if len(linked_sites) > 1:
+        raise ValueError('商品链接混用多个站点，请按站点分别运行')
+    selected = get_marketplace(site).code if site else None
+    if selected is None and workbook is not None:
+        from openpyxl import load_workbook
+        from shared.asin_collection_links import infer_workbook_site
+        book = load_workbook(workbook, read_only=True, data_only=True)
+        try:
+            inferred, origin = infer_workbook_site(book)
+            if origin != 'default_us':
+                selected = get_marketplace(inferred).code
+        finally:
+            book.close()
+    selected = selected or next(iter(linked_sites), 'US')
+    if linked_sites and linked_sites != {selected}:
+        raise ValueError('商品链接站点与本批站点不一致')
+    return selected
+
+
 def title_for_site(value, site):
     """仅更新竞品标题的站点标记，保留ASIN、富文本分段和字体。"""
     from copy import deepcopy

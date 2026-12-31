@@ -173,21 +173,23 @@ def fill_basic_fact_rows(worksheet, column, record, fallback=None):
     )
     for field, header, labels in definitions:
         matches = [cell for row in worksheet.iter_rows(min_col=1, max_col=2)
-                   for cell in row if normalize_text(cell.value) in labels]
+                   for cell in row if normalize_text(cell.value) in labels or (field == 'price' and re.fullmatch(r'价格(?:\([^)]*\))?', normalize_text(cell.value)))]
         if not matches:
             continue
         if len(matches) != 1:
             raise ValueError(f"基础字段标签不唯一：{header}")
         source_value = record.get(header)
-        if field == 'price' and source_value is None:
-            alternatives = [record[key] for key in ('价格(£)', '价格(€)', '价格(CA$)', '价格') if record.get(key) is not None]
+        if field == 'price':
+            alternatives = [v for k, v in record.items() if re.fullmatch(r'价格(?:\([^)]*\))?', str(k)) and v is not None]
             if len(alternatives) > 1:
                 raise ValueError('价格来源币种不唯一，不能混用')
             source_value = alternatives[0] if alternatives else None
-        value = normalize_value(field, source_value)
+        from shared.product_identity import site_from_product_url
+        site = site_from_product_url(str(record['商品详情页链接'])) if record.get('商品详情页链接') else None
+        value = normalize_value(field, source_value, site=site)
         if value is None:
             item = (fallback or {}).get(field)
-            value = normalize_value(field, item.get("value") if isinstance(item, dict) else item)
+            value = normalize_value(field, item.get("value") if isinstance(item, dict) else item, site=site)
             # 已实际取证的平台缺失与尚未采集分开，未知值不写成零。
             if value is None and isinstance(item, dict) and item.get('availability') == 'unavailable':
                 from shared.product_identity import product_asin

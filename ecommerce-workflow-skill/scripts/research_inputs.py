@@ -137,7 +137,9 @@ def write_candidates(raw, products, images, output, *, main=None):
 
 def header_key(key):
     # 只去掉金额列的币种，重量和尺寸的原始值与换算值必须分开。
-    return re.sub(r'[(（](?:[A-Z]{0,3}[$€£¥￥]|USD|CAD|GBP|EUR)[）)]$', '', key.strip(), flags=re.I).lower()
+    from shared.marketplaces import MARKETPLACES
+    currencies = {m.currency_symbol for m in MARKETPLACES.values()} | {m.currency_code for m in MARKETPLACES.values()} | {'￥'}
+    return re.sub(r'[(（](?:' + '|'.join(re.escape(c) for c in currencies) + r')[）)]$', '', key.strip(), flags=re.I).lower()
 
 
 def write_report(products, images, site, name, keywords, competitors, output, *, main=None):

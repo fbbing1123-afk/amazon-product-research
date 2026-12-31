@@ -40,6 +40,8 @@ from shared.amazon_access import (
 from shared.sellersprite_plugin_login import (
     ensure_sellersprite_plugin_login, sellersprite_plugin_login_required,
 )
+from shared.product_identity import product_asin, product_url, site_from_product_url, resolve_product_site
+from shared.marketplaces import get_marketplace, amazon_postal_code_matches, ensure_amazon_postal_code
 
 class NeedsUserAction(RuntimeError):
     """需要保留页面，交给用户处理登录或真人验证。"""
@@ -50,15 +52,8 @@ def now_iso() -> str:
 
 
 def asin_from_input(value: str) -> str:
-    """只接受明确的 ASIN 或美国站商品链接，避免误开其它站点。"""
-    value = value.strip()
-    if re.fullmatch(r"[A-Za-z0-9]{10}", value):
-        return value.upper()
-    url = urlparse(value)
-    match = re.search(r"/(?:dp|gp/product)/([A-Za-z0-9]{10})(?:/|$)", url.path)
-    if url.scheme == "https" and url.hostname in {"amazon.com", "www.amazon.com"} and match:
-        return match[1].upper()
-    raise ValueError(f"请输入 ASIN 或美国站 HTTPS 商品链接：{value}")
+    """接受已配置站点的商品链接或十位 ASIN，不从文件名猜站点。"""
+    return product_asin(value)
 
 
 def text(value) -> str:
@@ -93,7 +88,7 @@ def json_value(value):
     return value.isoformat() if isinstance(value, (date, datetime)) else value
 
 
-def read_export(path: Path, asin: str, *, validated_source: dict | None = None) -> dict:
+def read_export(path: Path, asin: str, *, validated_source: dict | None = None, site=None) -> dict:
     """只读校验下载表；保留所有原始字段，不擅自筛选评论或补造子体 ASIN。"""
     asin = asin_from_input(asin)
     if validated_source and validated_source.get('source') == 'user_provided_review_export':
@@ -108,6 +103,12 @@ def read_export(path: Path, asin: str, *, validated_source: dict | None = None) 
             return read_notice(path, asin)
         from review_research.no_public_reviews import read_evidence
         return read_evidence(path, asin)
+    # 原始评论可以来自其它国家，业务站点只按调用方或下载文件标记确定。
+    filename_site = re.search(r'-([A-Z]{2})-Reviews(?:-|\.)', path.name, re.I)
+    detected_site = get_marketplace(filename_site[1]).code if filename_site else None
+    selected_site = get_marketplace(site).code if site else detected_site
+    if detected_site and selected_site != detected_site:
+        raise ValueError('评论下载文件站点与本批站点不一致')
     workbook = load_workbook(path, read_only=True, data_only=True)
     try:
         if '评论信息' in workbook.sheetnames:
@@ -186,7 +187,7 @@ def read_export(path: Path, asin: str, *, validated_source: dict | None = None) 
         if not translation["complete"]:
             warnings.append("部分译文为空，原文件保持不变，按评论原文继续分析，无需补下载。")
         return {
-            "schema": "sellersprite-reviews.v1", "asin": asin, "site": "US",
+            "schema": "sellersprite-reviews.v1", "asin": asin, "site": selected_site,
             "source_sheet": sheet.title,
             "source": "sellersprite_plugin_export", "source_file": str(path.resolve()),
             "source_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
@@ -211,14 +212,14 @@ def write_json(path: Path, payload: dict) -> None:
     temporary.replace(path)
 
 
-def check_product(page, asin: str, postal_code='10001') -> None:
+def check_product(page, asin: str, postal_code='10001', site='US') -> None:
     """处理已知确认页后，核对网页和插件ASIN。"""
     try:
-        ensure_amazon_access(page, expected_url=f'https://www.amazon.com/dp/{asin}')
+        ensure_amazon_access(page, expected_url=product_url(asin, site))
     except AmazonAccessRequired as error:
         raise NeedsUserAction(str(error)) from error
     try:
-        matched = asin_from_input(page.url) == asin
+        matched = asin_from_input(page.url) == asin and site_from_product_url(page.url) == get_marketplace(site).code
     except ValueError:
         matched = False
     if not matched:
@@ -226,12 +227,14 @@ def check_product(page, asin: str, postal_code='10001') -> None:
     panel = page.locator(PANEL)
     panel.wait_for(state="visible", timeout=45_000)
     try:
-        ensure_sellersprite_plugin_login(page, PANEL, expected_url=f'https://www.amazon.com/dp/{asin}')
+        ensure_sellersprite_plugin_login(page, PANEL, expected_url=product_url(asin, site))
     except AmazonAccessRequired as error:
         raise NeedsUserAction(str(error)) from error
     location = page.locator('#glow-ingress-line2').inner_text(timeout=10000)
-    if postal_code not in location:
-        raise NeedsUserAction(f'商品页配送邮编不符：{location}')
+    if not amazon_postal_code_matches(location, postal_code):
+        postal = ensure_amazon_postal_code(page, postal_code)
+        if postal['status'] not in ('success', 'already-set'):
+            raise NeedsUserAction(f'商品页配送邮编设置失败：{postal.get("error") or location}')
     found = re.search(r"ASIN\s*[:：]\s*([A-Z0-9]{10})\b", panel.inner_text(), re.I)
     if not found or found[1].upper() != asin:
         raise ValueError("卖家精灵插件 ASIN 与目标不一致")
@@ -411,18 +414,19 @@ class NamedDownload:
                 self.session.detach()
 
 
-def download_one(page, asin: str, destination: Path, timeout: float, postal_code='10001') -> dict:
+def download_one(page, asin: str, destination: Path, timeout: float, postal_code=None, site='US') -> dict:
     """按实测页面流程点一次按钮；以真实下载事件和文件校验为完成依据。"""
     started = time.monotonic()
+    postal_code = postal_code or get_marketplace(site).postal_code
     try:
         pending = pending_amazon_access_page(page.context)
         if pending is not None:
             ensure_amazon_access(pending)
-        goto_amazon(page, f'https://www.amazon.com/dp/{asin}')
+        goto_amazon(page, product_url(asin, site))
     except AmazonAccessRequired as error:
         page.bring_to_front()
         raise NeedsUserAction(str(error)) from error
-    check_product(page, asin, postal_code)
+    check_product(page, asin, postal_code, site=site)
     panel = page.locator(PANEL)
     button = panel.get_by_text("评论下载", exact=True)
     if button.count() == 0:
@@ -452,7 +456,7 @@ def download_one(page, asin: str, destination: Path, timeout: float, postal_code
         last_activity = download_started
         while download.state != "completed" and time.monotonic() < deadline:
             if is_amazon_access_url(page.url):
-                check_product(page, asin, postal_code)
+                check_product(page, asin, postal_code, site=site)
             if download.error:
                 raise ValueError(download.error)
             if download.state == "canceled":
@@ -465,7 +469,7 @@ def download_one(page, asin: str, destination: Path, timeout: float, postal_code
             check_review_export_failure(text)
             if sellersprite_plugin_login_required(page, PANEL):
                 # 原导出已启动，恢复登录后只等待原下载，不再点击评论下载。
-                check_product(page, asin, postal_code)
+                check_product(page, asin, postal_code, site=site)
                 text = panel.inner_text(timeout=3000)
                 check_review_export_failure(text)
             progress = review_progress_text(text)
@@ -477,14 +481,14 @@ def download_one(page, asin: str, destination: Path, timeout: float, postal_code
             if not foreground_checked and time.monotonic() - last_activity >= 60:
                 # 后台冻结时只唤醒原商品页并核对，不刷新、不重新触发导出。
                 page.bring_to_front()
-                check_product(page, asin, postal_code)
+                check_product(page, asin, postal_code, site=site)
                 foreground_checked = True
             page.wait_for_timeout(500)
         if download.state != "completed":
             raise TimeoutError(f"{timeout:g} 秒内未收到下载文件；最后进度：{last_progress or '未出现'}。请检查插件登录或提示；不自动重复点击")
         path = download.completed_path()
-        check_product(page, asin, postal_code)
-        payload = read_export(path, asin)
+        check_product(page, asin, postal_code, site=site)
+        payload = read_export(path, asin, site=site)
         payload.update({"page_url": page.url, "downloaded_at": now_iso(), "translation_requested": True,
                         "download_seconds": round(time.monotonic() - download_started, 2),
                         "elapsed_seconds": round(time.monotonic() - started, 2)})
@@ -498,15 +502,18 @@ def download_one(page, asin: str, destination: Path, timeout: float, postal_code
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("items", nargs="+", help="一个或多个 ASIN / 美国站商品链接")
+    parser.add_argument("items", nargs="+", help="一个或多个 ASIN / 已配置站点商品链接")
+    parser.add_argument('--site', help='省略时按输入商品链接识别站点')
     parser.add_argument("--output-dir", required=True, type=Path, help="本地输出父目录；每次创建独立运行目录")
     parser.add_argument("--cdp")
     parser.add_argument("--download-timeout", type=float, default=180)
-    parser.add_argument('--postal-code', default='10001')
+    parser.add_argument('--postal-code')
     parser.add_argument("--import-file", type=Path, help="只读校验已下载文件，仅支持一个 ASIN，不连接浏览器")
     args = parser.parse_args()
     try:
         asins = list(dict.fromkeys(asin_from_input(item) for item in args.items))
+        args.site = resolve_product_site(args.items, args.site)
+        args.postal_code = args.postal_code or get_marketplace(args.site).postal_code
     except ValueError as error:
         parser.error(str(error))
     if not 0 < args.download_timeout < float("inf"):
@@ -516,12 +523,12 @@ def main() -> int:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     run_dir = Path(tempfile.mkdtemp(prefix="sellersprite-reviews-", dir=args.output_dir)).resolve()
     manifest = {"schema": "sellersprite-review-downloads.v1", "started_at": now_iso(),
-                "requested_asins": asins, "products": []}
+                "requested_asins": asins, "site": args.site, "products": []}
     manifest_path = run_dir / "manifest.json"
     write_json(manifest_path, manifest)
     print(f"输出目录：{run_dir}", flush=True)
     if args.import_file:
-        payload = read_export(args.import_file, asins[0])
+        payload = read_export(args.import_file, asins[0], site=args.site)
         write_json(run_dir / "reviews.json", payload)
         manifest["products"].append({"asin": asins[0], "status": export_status(payload, "imported"),
                                      "source_file": payload["source_file"], "reviews_file": str(run_dir / "reviews.json"),
@@ -547,7 +554,7 @@ def main() -> int:
                 page = context.new_page()
                 keep_page = False
                 try:
-                    result = download_one(page, asin, destination, args.download_timeout, args.postal_code)
+                    result = download_one(page, asin, destination, args.download_timeout, args.postal_code, site=args.site)
                 except Exception as error:
                     keep_page = True
                     result = {"asin": asin, "status": "needs_user_action" if isinstance(error, NeedsUserAction) else "failed", "error": str(error)}

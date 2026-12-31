@@ -14,7 +14,7 @@ SITES = RULES['sites']
 ASIN_PATTERN = re.compile(r'[A-Z0-9]{10}')
 ALIASES = {'GB': 'UK', 'USA': 'US', '澳大利亚': 'AU', '澳大利亚站': 'AU'}
 for code, item in SITES.items():
-    for alias in (code, item['label'], item['label'] + '站', item['domain'], 'www.' + item['domain']):
+    for alias in (code, item['label'], item['label'] + '站', item['domain'], 'www.' + item['domain'], *item.get('aliases', [])):
         ALIASES[alias.upper()] = code
 HOST_TO_SITE = {host: code for code, item in SITES.items() for host in (item['domain'], 'www.' + item['domain'])}
 LINK_HEADERS = {'商品详情页链接', '商品链接', '产品链接', '详情页链接'}

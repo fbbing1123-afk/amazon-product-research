@@ -19,7 +19,7 @@ from review_research.download_sellersprite_reviews import (
     check_review_export_failure, review_progress_text,
 )
 from shared.product_identity import product_asin as asin_from_input, product_url, site_from_product_url
-from shared.marketplaces import amazon_postal_code_matches
+from shared.marketplaces import amazon_postal_code_matches, ensure_amazon_postal_code_async
 
 
 class DownloadRouter:
@@ -112,7 +112,9 @@ async def check_product(page, asin, postal_code, log=None, site='US'):
         raise NeedsUserAction(str(error)) from error
     location = await page.locator('#glow-ingress-line2').inner_text(timeout=10000)
     if not amazon_postal_code_matches(location, postal_code):
-        raise ValueError(f'配送邮编不符：{location}')
+        postal = await ensure_amazon_postal_code_async(page, postal_code)
+        if postal['status'] not in ('success', 'already-set'):
+            raise ValueError(f'配送邮编设置失败：{postal.get("error") or location}')
     text = await panel.inner_text(timeout=5000)
     found = re.search(r'ASIN\s*[:：]\s*([A-Z0-9]{10})\b', text, re.I)
     if not found or found[1].upper() != asin:
@@ -120,9 +122,9 @@ async def check_product(page, asin, postal_code, log=None, site='US'):
     return panel
 
 
-async def save_export(path, asin, run_dir, seconds):
+async def save_export(path, asin, run_dir, seconds, site=None):
     """验证原始文件后保存归属记录；已下载文件可据此恢复，无需再次抓取。"""
-    payload = await asyncio.to_thread(read_export, path, asin)
+    payload = await asyncio.to_thread(read_export, path, asin, **({'site':site} if site else {}))
     payload.update(downloaded_at=now_iso(), translation_requested=True, download_seconds=seconds)
     json_path = run_dir / asin / 'reviews.json'
     json_path.parent.mkdir(parents=True, exist_ok=True)
@@ -257,7 +259,7 @@ async def prefetch_one(context, router, asin, run_dir, ui_lock, started_event, b
         if asin_from_input(page.url) != asin:
             raise ValueError('下载期间商品页被切换，拒绝归属不明的文件')
         seconds = round(time.monotonic() - began, 3)
-        result = await save_export(path, asin, run_dir, seconds)
+        result = await save_export(path, asin, run_dir, seconds, site=site)
         complete = True
         log('review_finished', asin=asin, status=result['status'], count=result['review_count'])
         return result

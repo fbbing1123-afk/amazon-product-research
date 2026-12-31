@@ -1,7 +1,6 @@
 ﻿param(
   [ValidateRange(1, 65535)]
   [int]$Port = 9223,
-  [ValidateSet("US", "DE", "UK", "CA", "FR")]
   [string]$Site = "US",
   [string]$SellerSpriteUrl = "https://www.sellersprite.com/v3/keyword-miner/",
   [string]$AmazonUrl = "",
@@ -70,14 +69,16 @@ function Resolve-BrowserPath {
   throw "未找到 Google Chrome 或 Microsoft Edge。请先安装其中一个浏览器，或用 -BrowserPath 指定路径。"
 }
 
+# 与 Python 采集模块读取同一份配置，避免新站点回落到美国站。
+$siteCatalog = Get-Content -LiteralPath (Join-Path $SkillDir "resources\asin_collection_sites.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+$selectedSite = @($siteCatalog.sites.PSObject.Properties | Where-Object {
+  $siteAliases = @($_.Name, $_.Value.label, ($_.Value.label + "站"), $_.Value.domain, ("www." + $_.Value.domain)) + @($_.Value.aliases)
+  $siteAliases -icontains $Site.Trim()
+})
+if ($selectedSite.Count -ne 1) { throw "不支持的站点：$Site。请使用站点代码或中文名称。" }
+$Site = $selectedSite[0].Name
 if ([string]::IsNullOrWhiteSpace($AmazonUrl)) {
-  $AmazonUrl = switch ($Site) {
-    "DE" { "https://www.amazon.de/gp/css/homepage.html" }
-    "UK" { "https://www.amazon.co.uk/gp/css/homepage.html" }
-    "CA" { "https://www.amazon.ca/gp/css/homepage.html" }
-    "FR" { "https://www.amazon.fr/gp/css/homepage.html" }
-    default { "https://www.amazon.com/gp/css/homepage.html" }
-  }
+  $AmazonUrl = "https://www.$($selectedSite[0].Value.domain)/gp/css/homepage.html"
 }
 
 $Browser = Resolve-BrowserPath -ExplicitPath $BrowserPath

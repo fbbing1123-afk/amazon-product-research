@@ -15,11 +15,12 @@ from openpyxl.chart.label import DataLabelList
 from openpyxl.drawing.image import Image as XLImage
 from openpyxl.utils import get_column_letter
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from shared.marketplaces import MARKETPLACES, parse_market_number
 
 SOURCE_SHEET = "数据源"
 REPORT_SHEETS = ["报表总览", "销量分层", "价格段分析", "评分数分析", "Top ASIN", "异常样本", "数据分析报表"]
 PRICE_BUCKET_RANGES = ["0-20", "20-40", "40-60", "60-80", "80-100", "100+"]
-CURRENCY_NAMES = {"$": "美元", "€": "欧元", "£": "英镑", "¥": "日元", "￥": "人民币"}
+CURRENCY_NAMES = {**{m.currency_symbol: m.currency_name for m in MARKETPLACES.values()}, "￥": "日元"}
 SOURCE_FILTER_HEADERS = ("销量分层", "评分数区间", "价格段")
 EXCLUDED_FROM_ANALYSIS = "未纳入市场分析"
 UNKNOWN_PRICE_BUCKET = "未知价格"
@@ -35,7 +36,7 @@ def find_source_sheet(wb):
             return ws
     if SOURCE_SHEET in wb.sheetnames:
         return wb[SOURCE_SHEET]
-    for name in ("US", "Sheet1"):
+    for name in (*MARKETPLACES, "Sheet1"):
         if name in wb.sheetnames:
             return wb[name]
     return None
@@ -87,16 +88,7 @@ def to_number(value: Any) -> Optional[float]:
         if isinstance(value, float) and math.isnan(value):
             return None
         return float(value)
-    text = str(value).strip()
-    text = re.sub(r"[$€£¥￥,\s]", "", text)
-    text = text.replace("USD", "").replace("EUR", "").replace("GBP", "").replace("JPY", "").replace("CNY", "")
-    text = text.replace("%", "")
-    if text in {"", "-", "--", "N/A", "无"}:
-        return None
-    try:
-        return float(text)
-    except ValueError:
-        return None
+    return parse_market_number(str(value).replace('%', ''))
 
 
 def price_bucket_order(symbol: str, definitions: Optional[List[Dict[str, Any]]] = None) -> List[str]:
@@ -115,11 +107,11 @@ def currency_name(symbol: str) -> str:
 
 
 def infer_currency_symbol(rows: List[Dict[str, Any]]) -> str:
-    symbols = ("€", "$", "£", "¥", "￥")
+    symbols = sorted(CURRENCY_NAMES, key=len, reverse=True)
     for row in rows:
         for key in row.keys():
             text = str(key or "")
-            match = re.search(r"\(([$€£¥￥])\)", text)
+            match = re.search(r"\((" + '|'.join(re.escape(s) for s in symbols) + r")\)", text)
             if match and ("价格" in text or "销售额" in text):
                 return match.group(1)
     for row in rows:

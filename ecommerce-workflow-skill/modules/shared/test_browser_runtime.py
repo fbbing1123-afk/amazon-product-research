@@ -46,7 +46,7 @@ class BrowserRuntimeTests(unittest.TestCase):
             'scripts/run_workflow.py': {'keyword_backfill_debugger_address': '127.0.0.1:19233', 'keyword_trends_debug_port': 19233},
             'scripts/run_review_prefetch.py': {'cdp': 'http://127.0.0.1:19233', 'max_downloads': 2},
             'scripts/repair_keyword_amazon_results.py': {'port': 19233},
-            'modules/competitor_analysis/collect_basic_facts.py': {'cdp': 'http://127.0.0.1:19233'},
+            'modules/competitor_analysis/collect_basic_facts.py': {'cdp': None},
             'modules/competitor_analysis/collect_product_images.py': {'cdp': 'http://127.0.0.1:19233'},
             'modules/review_research/download_sellersprite_reviews.py': {'cdp': None},
             'modules/product_research/scripts/capture_sellersprite_categories.py': {'cdp': 'http://127.0.0.1:19233'},
@@ -89,6 +89,24 @@ class BrowserRuntimeTests(unittest.TestCase):
         guard.assert_called_once_with('http://127.0.0.1:19234')
         runtime.chromium.connect_over_cdp.assert_called_once_with('http://127.0.0.1:19234')
         self.assertEqual(result['debugger_address'], '127.0.0.1:19234')
+
+    def test_basic_facts_resolves_recorded_endpoint_only_when_collecting(self):
+        from competitor_analysis import collect_basic_facts as module
+        self.save({'port': 19247})
+        for explicit, expected in ((None, 'http://127.0.0.1:19247'), ('http://127.0.0.1:19248', 'http://127.0.0.1:19248')):
+            with self.subTest(explicit=explicit):
+                runtime = Mock()
+                runtime.chromium.connect_over_cdp.side_effect = RuntimeError('在实际连接处停止隔离测试')
+                starter = Mock()
+                starter.start.return_value = runtime
+                with patch('playwright.sync_api.sync_playwright', return_value=starter), \
+                     patch.object(module, 'assert_project_browser', side_effect=lambda endpoint: endpoint) as guard:
+                    with self.assertRaisesRegex(RuntimeError, '实际连接处停止'):
+                        with module.PluginCollector(explicit) as collector:
+                            collector('B012345678', ['price'])
+                guard.assert_called_once_with(expected)
+                runtime.chromium.connect_over_cdp.assert_called_once_with(expected, timeout=20_000)
+                runtime.stop.assert_called_once()
 
     def test_identity_guard_rejects_failures_before_connect(self):
         import subprocess

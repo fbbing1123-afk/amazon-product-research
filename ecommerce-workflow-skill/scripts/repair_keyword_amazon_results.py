@@ -14,6 +14,8 @@ MODULES_DIR = Path(__file__).resolve().parents[1] / "modules"
 sys.path.insert(0, str(MODULES_DIR))
 
 from keyword_trends.sellersprite_playwright_runner import extract_amazon_result
+from shared.marketplaces import get_marketplace
+from shared.product_identity import resolve_product_site
 
 
 sys.path.insert(0, str((Path(__file__).resolve().parent / "../modules").resolve()))
@@ -23,9 +25,11 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--workbook", required=True)
     parser.add_argument("--port", type=int, default=get_browser_port())
-    parser.add_argument("--site", default="US")
-    parser.add_argument("--postal-code", default="10001")
+    parser.add_argument("--site")
+    parser.add_argument("--postal-code")
     args = parser.parse_args()
+    args.site = resolve_product_site(site=args.site, workbook=args.workbook)
+    args.postal_code = args.postal_code or get_marketplace(args.site).postal_code
 
     from playwright.sync_api import sync_playwright
 

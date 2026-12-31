@@ -466,14 +466,12 @@ class Workflow:
         if stage == 'review_download':
             if self.state['stages'][stage]['attempts']:
                 return None
-            if self.state['context']['site'] != 'US':
-                return None
             if 'category_layout' in self.state['stages']:
                 argv = [python, 'scripts/run_review_prefetch.py', '--workbook', current]
             else:
                 argv = [python, 'modules/review_research/download_sellersprite_reviews.py',
                         *self.state['context']['competitor_asins']]
-            return {'commands': [{'argv': [*argv, '--output-dir', str(attempt / 'download'),
+            return {'commands': [{'argv': [*argv, '--site', self.state['context']['site'], '--output-dir', str(attempt / 'download'),
                     '--postal-code', self.state['postal_code']]}], 'discover_downloads': True}
         return None
 

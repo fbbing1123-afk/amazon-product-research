@@ -195,7 +195,12 @@ def build_leaf_category_url(
             return path_url
         root_slug = AMAZON_BESTSELLER_ROOT_SLUGS.get(normalize_text(big_category))
         if root_slug:
-            return f"https://www.amazon.com/gp/bestsellers/{root_slug}/{node_id}"
+            parsed = urlparse(path_url or '')
+            from shared.marketplaces import url_belongs_to_amazon
+            if parsed.netloc and url_belongs_to_amazon(path_url):
+                prefix = root_slug + '/' if parsed.hostname in {'amazon.com', 'www.amazon.com'} else ''
+                return f"https://{parsed.netloc}/gp/bestsellers/{prefix}{node_id}"
+            return path_url
         return path_url
     return f"{big_category_url.rstrip('/')}/{node_id}"
 

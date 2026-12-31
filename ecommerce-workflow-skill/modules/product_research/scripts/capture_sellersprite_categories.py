@@ -35,6 +35,7 @@ from shared.sellersprite_plugin_login import (
 from shared.amazon_access import (
     AmazonAccessRequired, ensure_amazon_access_async, goto_amazon_async, is_amazon_access_url, pending_amazon_access_page,
 )
+from shared.marketplaces import amazon_postal_code_matches, ensure_amazon_postal_code_async
 
 def read_sales(text):
     match = re.search(r'(?:^|\n)月销量\s*\n\s*([\d,]+)(?:\n|$)', text)
@@ -99,8 +100,10 @@ async def capture(page, url, image, postal_code, on_capture=None):
         await panel.wait_for(state='visible', timeout=30000)
         await ensure_sellersprite_plugin_login_async(page, PANEL, expected_url=url)
         location = await page.locator('#glow-ingress-line2').inner_text(timeout=5000)
-        if postal_code not in location:
-            raise RuntimeError(f'配送邮编不符：{location}')
+        if not amazon_postal_code_matches(location, postal_code):
+            postal = await ensure_amazon_postal_code_async(page, postal_code)
+            if postal['status'] not in ('success', 'already-set'):
+                raise RuntimeError(f'配送邮编设置失败：{postal.get("error") or location}')
         expand = panel.get_by_text('展开', exact=True)
         if await expand.count() and await expand.is_visible():
             await expand.click()
@@ -117,7 +120,7 @@ async def capture(page, url, image, postal_code, on_capture=None):
             if access['status'] == 'cleared':
                 # 确认跳转会重新注入插件，重新核验邮编、排版并等待满20秒。
                 location = await page.locator('#glow-ingress-line2').inner_text(timeout=5000)
-                if postal_code not in location:
+                if not amazon_postal_code_matches(location, postal_code):
                     raise AmazonAccessRequired(f'确认页恢复后配送邮编不符：{location}')
                 await panel.wait_for(state='visible', timeout=30000)
                 await target.wait_for(state='visible', timeout=10000)
@@ -130,7 +133,7 @@ async def capture(page, url, image, postal_code, on_capture=None):
                 await ensure_sellersprite_plugin_login_async(page, PANEL, expected_url=url)
                 await ensure_amazon_access_async(page, expected_url=url)
                 location = await page.locator('#glow-ingress-line2').inner_text(timeout=5000)
-                if postal_code not in location:
+                if not amazon_postal_code_matches(location, postal_code):
                     raise AmazonAccessRequired('插件登录恢复后配送邮编不符，保留类目页')
                 await target.wait_for(state='visible', timeout=10000)
                 await target.evaluate('(e,w)=>{e.style.width=w+"px";e.style.maxWidth="none";window.dispatchEvent(new Event("resize"));}', CAPTURE_WIDTH)
@@ -230,7 +233,9 @@ async def run(args):
     wb = load_workbook(args.input, rich_text=True)
     ws = next(ws for ws in wb if ws.title.endswith('市场调研'))
     from shared.asin_collection_links import infer_workbook_site
-    site = getattr(args, 'site', None) or infer_workbook_site(wb)[0]
+    from shared.marketplaces import get_marketplace
+    site = get_marketplace(getattr(args, 'site', None) or infer_workbook_site(wb)[0]).code
+    args.postal_code = getattr(args, 'postal_code', None) or get_marketplace(site).postal_code
     items = list(iter_category_rows(ws, site=site))[args.start:args.start + args.limit]
     failed = False
     try:
@@ -292,8 +297,9 @@ def main():
     parser.add_argument('--output',type=Path)
     parser.add_argument('--capture-only',action='store_true')
     parser.add_argument('--image-dir',type=Path,required=True)
-    parser.add_argument('--postal-code',default='10001')
-    parser.add_argument('--site',choices=['US','UK','DE','FR','CA'])
+    from shared.marketplaces import MARKETPLACES, normalize_site_code
+    parser.add_argument('--postal-code')
+    parser.add_argument('--site',type=normalize_site_code,choices=MARKETPLACES)
     parser.add_argument('--cdp',default=get_cdp_url())
     parser.add_argument('--start',type=int,default=0)
     parser.add_argument('--limit',type=int,default=5)
