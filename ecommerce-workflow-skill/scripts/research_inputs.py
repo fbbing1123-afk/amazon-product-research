@@ -4,6 +4,8 @@ from datetime import datetime
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
+from xml.dom import minidom
+from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.rich_text import CellRichText
@@ -14,7 +16,9 @@ from append_main_product import product_fields
 from shared.asin_collection_links import collection_from_workbook
 from shared.marketplaces import get_marketplace
 from shared.product_identity import product_asin, product_url, site_from_product_url, title_for_site
-from shared.source_images import ASIN, DISPLAY_HEADERS, patch_source_images, scan_source_images
+from shared.source_images import (ASIN, DISPLAY_HEADERS, patch_source_images, scan_source_images,
+                                  worksheet, relations)
+from shared import cell_image_embedding as xml
 from shared.source_columns import normalize_source_columns
 
 
@@ -35,6 +39,17 @@ def read_table(path, *, ai=False):
         if len(choices) != 1:
             raise ValueError(f'{path} 需要唯一含 ASIN 列的商品表')
         sheet, headers, rows = choices[0]
+        # 只读单元格不带超链接，从原ZIP读取关系，避免丢失类目节点和品牌入口。
+        with ZipFile(path) as archive:
+            part = worksheet(archive, sheet.title)
+            doc = minidom.parseString(archive.read(part))
+            rels = relations(archive, part)
+            links = {}
+            for link in xml._all(doc, xml.MAIN, 'hyperlink'):
+                relation = rels.get(link.getAttributeNS(xml.OFFICE, 'id'))
+                target = relation.getAttribute('Target') if relation is not None else ''
+                if target:
+                    links[link.getAttribute('ref')] = target
         data, skipped = {}, []
         for index, row in enumerate(rows, 2):
             record = dict(zip(headers, row))
@@ -45,6 +60,9 @@ def read_table(path, *, ai=False):
                 skipped.append({'row': index, 'asin': asin, 'reason': '重复' if asin in data else '格式无效'})
                 continue
             record['ASIN'] = asin
+            record['_source_hyperlinks'] = {name: links[f'{get_column_letter(col)}{index}']
+                                           for col, name in enumerate(headers, 1)
+                                           if f'{get_column_letter(col)}{index}' in links}
             data[asin] = record
         if not data:
             raise ValueError('没有有效的商品 ASIN')
@@ -181,6 +199,7 @@ def write_report(products, images, site, name, keywords, competitors, output, *,
     for n, (asin, record) in enumerate(products.items(), 2):
         fields = {header_key(k): v for k, v in record.items() if k and v not in (None, '')}
         fields.update({'#': n - 1, '图片': None})
+        hyperlinks = {header_key(k): v for k, v in record.get('_source_hyperlinks', {}).items()}
         if 'q&a数' not in fields:
             fields['q&a数'] = fields.get('q&a')
         source.row_dimensions[n].height = height
@@ -203,6 +222,8 @@ def write_report(products, images, site, name, keywords, competitors, output, *,
                 except ValueError:
                     pass
             put(cell, value)
+            if key in hyperlinks:
+                cell.hyperlink = hyperlinks[key]
         mark_product_row(source[n], asin, main, keywords, competitors)
     source.auto_filter.ref = f'A1:{get_column_letter(len(headers))}{len(products)+1}'
     save_with_images(book, output, images)

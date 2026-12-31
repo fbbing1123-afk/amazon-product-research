@@ -301,6 +301,33 @@ class AsinWorkflowTests(unittest.TestCase):
         self.assertIsNone(brand['representative_asin'])
         self.assertIn('reason', brand)
 
+    def test_source_hyperlinks_survive_report_preparation_and_column_reordering(self):
+        book = load_workbook(self.source)
+        sheet = book.active
+        sheet.cell(1, 7, '类目路径')
+        sheet.cell(1, 8, '大类目')
+        path_link = 'https://www.amazon.de/b?node=123456'
+        category_link = 'https://www.amazon.de/gp/bestsellers/hi'
+        sheet.cell(2, 7, 'Tools & Home Improvement:Accessories').hyperlink = path_link
+        sheet.cell(2, 8, 'Tools & Home Improvement').hyperlink = category_link
+        sheet.cell(2, 5).hyperlink = f'https://www.amazon.de/dp/{self.primary}'
+        book.save(self.source)
+        book.close()
+        original = self.source.read_bytes()
+        self.assertEqual(self.invoke('start', '--products', self.source, '--scope', 'prepare',
+                                     '--keyword-asins', self.primary, '--competitor-asins', self.primary,
+                                     '--product-name', '支架'), 0)
+        result = load_workbook(self.batch / 'prepared.xlsx')
+        source = next(s for s in result if s.title.endswith('数据源'))
+        columns = {c.value: c.column for c in source[1]}
+        self.assertEqual(source.cell(2, columns['类目路径']).hyperlink.target, path_link)
+        self.assertEqual(source.cell(2, columns['大类目']).hyperlink.target, category_link)
+        self.assertEqual(source.cell(2, columns['商品详情页链接']).hyperlink.target,
+                         f'https://www.amazon.de/dp/{self.primary}')
+        self.assertEqual(columns['月销量'], columns['ASIN'] + 1)
+        result.close()
+        self.assertEqual(self.source.read_bytes(), original)
+
 
 if __name__ == '__main__':
     unittest.main()
