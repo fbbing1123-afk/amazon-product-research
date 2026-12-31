@@ -396,6 +396,9 @@ class Workflow:
             raise
         item = self.state['stages'][stage]
         item.pop('error', None)
+        if stage == 'final':
+            for evidence in (Path(item['floating']), path.parent / 'embedding.json'):
+                files[str(evidence)] = sha(evidence)
         item.update(status='succeeded', workbook=str(path), files=files, finished_at=now())
         self.timer.finish('stage.' + stage, *STAGE_TIMINGS[stage])
         self.state.update(extra, current_workbook=str(path), status='running')
@@ -511,9 +514,57 @@ class Workflow:
         self.state['delivery'] = delivery
         self.event('delivery_succeeded', **delivery)
 
-    def drive(self, recipe=None, retry=False):
+    def check_display(self, review=None, retry=False):
+        """嵌图验收之后执行，出现问题只重试快检，保留之前的检查点。"""
+        from shared.display_check import prepare_check, confirm_review, review_task
+        final = self.state['stages']['final']
+        report = Path(final['workbook'])
+        plan = self.state.get('display_check')
+        task_file = self.directory / 'next-task.json'
+        if plan and plan['status'] == 'succeeded' and plan['sha256'] == sha(report):
+            return 0
+        if plan and plan['status'] == 'failed' and not retry:
+            return 1
+        if review is not None and (not plan or retry):
+            raise ValueError('请先生成本批预览再提交检查结果')
+        if not plan or retry:
+            if plan:
+                self.state.setdefault('display_history', []).append(plan)
+                self.timer.finish('display.review', status='interrupted', only_running=True)
+            try:
+                before = Path(final['floating'])
+                manifest = read_json(report.parent / 'embedding.json')
+                plan = prepare_check(report, before, self.state['scope'], manifest, self.directory, self.timer)
+                self.state['display_check'] = plan
+                self.event('display_previews_ready', check_id=plan['check_id'])
+            except Exception as exc:
+                self.state['display_check'] = {'status': 'failed', 'error': str(exc)}
+                self.state['status'] = 'display_failed'
+                self.event('display_failed', error=str(exc))
+                write_json(task_file, {'stage': 'display_check', 'status': 'failed', 'error': str(exc),
+                                       'documentation': str(ROOT/'docs/fast_display_check.md')})
+                self.save()
+                return 1
+        if review is None:
+            self.state['status'] = 'waiting_ai'
+            write_json(task_file, review_task(plan))
+            self.save()
+            return 2
+        passed = confirm_review(plan, review, self.timer)
+        self.state['status'] = 'running' if passed else 'display_failed'
+        self.event('display_reviewed', check_id=plan['check_id'], issues=plan['issues'])
+        if passed:
+            task_file.unlink(missing_ok=True)
+        else:
+            write_json(task_file, {**review_task(plan), 'issues': plan['issues']})
+        self.save()
+        return 0 if passed else 1
+
+    def drive(self, recipe=None, retry=False, display_review=None):
         """持续执行可用脚本；需要AI时输出任务，未完成返回2，失败返回1。"""
         self.integrity()
+        if display_review is not None and (self.next_stage() or not self.state.get('display_check')):
+            raise ValueError('尚未生成本批显示检查预览')
         recipes = (recipe or {}).get('stages', {})
         if set(recipes) - set(self.state['stages']) or 'final' in recipes:
             raise ValueError('recipe包含本批范围外阶段或保留的final阶段；最终验收和嵌入不能替换')
@@ -560,6 +611,7 @@ class Workflow:
                     output = attempt / 'report-embedded.xlsx'
                     embedding = embed_final_images(current, output)
                     write_json(attempt / 'embedding.json', embedding)
+                    item['floating'] = str(current)
                     spec = {'workbook': str(output)}
                     self.event('images_embedded', output=str(output), embedded=embedding['embedded'])
                 else:
@@ -607,6 +659,11 @@ class Workflow:
                 self.task(stage, str(error))
                 return 1
             retry = False
+        # 老批次已经交付的成果仅补交副本，可通过独立入口另做快检。
+        if self.state['stages']['final'].get('floating') or not self.state.get('finished_at'):
+            code = self.check_display(display_review, retry)
+            if code:
+                return code
         self.deliver()
         self.state['status'] = 'completed' if self.state['scope'] == 'full' else 'completed_scope'
         self.state.setdefault('finished_at', now())
@@ -639,7 +696,10 @@ class Workflow:
         self.state.pop('delivery_error', None)
         if 'keyword_research' in stages[index:]:
             self.state.pop('keyword_zh', None)
-        self.timer.reset(['stage.' + name for name in stages[index:]], reason)
+        if self.state.get('display_check'):
+            self.state.setdefault('display_history', []).append(self.state.pop('display_check'))
+            self.timer.finish('display.review', status='interrupted', only_running=True)
+        self.timer.reset(['display'] + ['stage.' + name for name in stages[index:]], reason)
         self.event('stages_reset', stage=stage, reason=reason)
         self.save()
         (self.directory / 'next-task.json').unlink(missing_ok=True)
@@ -660,6 +720,7 @@ def main():
     start.add_argument('--postal-code')
     run = sub.add_parser('run', help='从检查点续跑，已成功阶段不再执行')
     run.add_argument('--retry', action='store_true')
+    run.add_argument('--display-review', type=Path, help='交回本批所有预览的AI显示检查结果')
     for command in (start, run):
         command.add_argument('--ai-export', type=Path, help='复用已有 AI 找竞品导出')
         command.add_argument('--task-id', help='继续已提交的 AI 找竞品任务')
@@ -730,10 +791,12 @@ def main():
                 if args.action == 'accept':
                     workflow.accept(args.stage, read_json(args.result))
                 recipe = read_json(args.recipe) if args.recipe else None
-                code = workflow.drive(recipe, getattr(args, 'retry', False))
+                review_path = getattr(args, 'display_review', None)
+                code = workflow.drive(recipe, getattr(args, 'retry', False), read_json(review_path) if review_path else None)
             delivery = workflow.state.get('delivery', {})
             print(json.dumps({'status': workflow.state['status'], 'scope': workflow.state['scope'],
-                              'next_stage': workflow.next_stage(),
+                              'next_stage': workflow.next_stage() or ('display_check' if workflow.state.get('display_check', {}).get('status') in ('waiting_ai', 'failed') else None),
+                              'display_check': workflow.state.get('display_check'),
                               'workbook': delivery.get('workbook', workflow.state['current_workbook']),
                               'cleaned_source': delivery.get('cleaned_source'),
                               'checkpoint': workflow.state['current_workbook'], 'delivery': delivery,

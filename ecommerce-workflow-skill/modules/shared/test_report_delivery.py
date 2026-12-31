@@ -102,8 +102,11 @@ class ReportDeliveryTests(unittest.TestCase):
             flow.accept('keyword_research', {'workbook': str(self.report)})
             saved = self.cleaned.read_bytes()
             self.cleaned.unlink()
+            from shared.test_display_check import fake_render, feedback
+            with patch('shared.display_check.render', side_effect=fake_render):
+                self.assertEqual(2, flow.drive())
             with self.assertRaisesRegex(ValueError, '筛选副本'):
-                flow.drive()
+                flow.drive(display_review=feedback(flow.state['display_check']))
         self.assertEqual(flow.state['status'], 'delivery_failed')
         self.assertFalse(self.out.exists())
         self.cleaned.write_bytes(saved)

@@ -247,7 +247,10 @@ with t.measure('stage.keyword_research.function.child','keywords','真实子进�
         before = self.source.read_bytes()
         flow = new_run(self.source, self.directory, 'keywords')
         with patch('shared.quality_gates.validate_keyword_research'):
-            self.assertEqual(flow.drive(self.recipe()), 0)
+            from shared.test_display_check import fake_render, feedback
+            with patch('shared.display_check.render', side_effect=fake_render):
+                self.assertEqual(flow.drive(self.recipe()), 2)
+            self.assertEqual(flow.drive(display_review=feedback(flow.state['display_check'])), 0)
             state = flow.timer.load()['steps']
             final_before = Path(flow.state['current_workbook']).read_bytes()
             self.assertEqual(Workflow(self.directory).drive(self.recipe()), 0)
@@ -277,7 +280,11 @@ with t.measure('stage.keyword_research.function.child','keywords','真实子进�
         flow = new_run(self.source, self.directory, 'keywords')
         self.assertEqual(flow.drive(self.recipe(fail=True)), 1)
         with patch('shared.quality_gates.validate_keyword_research'):
-            self.assertEqual(Workflow(self.directory).drive(self.recipe(), retry=True), 0)
+            from shared.test_display_check import fake_render, feedback
+            resumed = Workflow(self.directory)
+            with patch('shared.display_check.render', side_effect=fake_render):
+                self.assertEqual(resumed.drive(self.recipe(), retry=True), 2)
+            self.assertEqual(resumed.drive(display_review=feedback(resumed.state['display_check'])), 0)
         step = flow.timer.load()['steps']['stage.keyword_research']
         self.assertEqual([s['status'] for s in step['sessions']], ['failed', 'succeeded'])
 
@@ -302,7 +309,16 @@ with t.measure('stage.keyword_research.function.child','keywords','真实子进�
         recipe = self.root/'recipe.json'
         recipe.write_text(json.dumps(self.recipe()), encoding='utf-8')
         argv = ['run_research.py', 'run', '--run-dir', str(self.directory), '--recipe', str(recipe)]
-        with patch.object(sys, 'argv', argv), patch('shared.quality_gates.validate_keyword_research'), redirect_stdout(io.StringIO()) as out:
+        from shared.test_display_check import fake_render, feedback
+        with patch('shared.display_check.render', side_effect=fake_render), patch.object(sys, 'argv', argv), \
+                patch('shared.quality_gates.validate_keyword_research'), redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main(), 2)
+        waiting = json.loads(out.getvalue())
+        self.assertEqual(waiting['next_stage'], 'display_check')
+        self.assertEqual(waiting['timing_summary']['total']['status'], 'waiting_ai')
+        review = self.root/'review.json'
+        review.write_text(json.dumps(feedback(waiting['display_check'])), encoding='utf-8')
+        with patch.object(sys, 'argv', [*argv[:4], '--display-review', str(review)]), redirect_stdout(io.StringIO()) as out:
             self.assertEqual(main(), 0)
         result = json.loads(out.getvalue())
         self.assertEqual(result['status'], 'completed_scope')

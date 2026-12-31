@@ -197,7 +197,13 @@ class ReviewCompletionTests(unittest.TestCase):
             self.assertNotEqual('completed', flow.state['status'])
             with self.assertRaisesRegex(ValueError, '不能导入完成标记'):
                 flow.accept('final', {'workbook': snapshot})
-            self.assertEqual(0, flow.drive())
+            from shared.test_display_check import fake_render, feedback
+            with patch('shared.display_check.render', side_effect=fake_render):
+                self.assertEqual(2, flow.drive())
+            plan = flow.state['display_check']
+            self.assertEqual({p['id'] for p in plan['parts']}, {'market', 'competitor'})
+            self.assertNotIn('delivery', flow.state)
+            self.assertEqual(0, flow.drive(display_review=feedback(plan)))
         self.assertEqual('completed', flow.state['status'])
         self.assertEqual(6, validate_sources(Path(flow.state['current_workbook']), self.analyses)['reviews'])
         self.assertEqual(len(flow.state['stages'])-1, sum(json.loads(line)['event'] == 'checkpoint_imported'

@@ -43,6 +43,12 @@ class ResearchWorkflowTests(unittest.TestCase):
             'commands': [{'argv': ['{python}', '-c', code, '{workbook}', '{attempt}/copied.xlsx']}],
             'workbook': '{attempt}/copied.xlsx'}}}
 
+    def complete_preview(self, flow, retry=False):
+        from shared.test_display_check import fake_render, feedback
+        with patch('shared.display_check.render', side_effect=fake_render):
+            self.assertEqual(2, flow.drive(self.recipe(), retry=retry))
+        self.assertEqual(0, flow.drive(display_review=feedback(flow.state['display_check'])))
+
     def events(self):
         return [json.loads(line) for line in (self.directory/'events.jsonl').read_text(encoding='utf-8').splitlines()]
 
@@ -80,7 +86,7 @@ class ResearchWorkflowTests(unittest.TestCase):
         flow = new_run(self.source, self.directory, 'keywords')
         before = self.source.read_bytes()
         with patch('shared.quality_gates.validate_keyword_research'):
-            self.assertEqual(0, flow.drive(self.recipe()))
+            self.complete_preview(flow)
             events_before = len([e for e in self.events() if e['event'] == 'command_started'])
             self.assertEqual(0, Workflow(self.directory).drive(self.recipe()))
         self.assertEqual(events_before, len([e for e in self.events() if e['event'] == 'command_started']))
@@ -113,7 +119,7 @@ class ResearchWorkflowTests(unittest.TestCase):
         self.assertEqual('failed', flow.state['status'])
         self.assertFalse(any(e['event'] == 'workflow_finished' for e in self.events()))
         with patch('shared.quality_gates.validate_keyword_research'):
-            self.assertEqual(0, Workflow(self.directory).drive(self.recipe(), retry=True))
+            self.complete_preview(Workflow(self.directory), retry=True)
         self.assertEqual(2, len(read_json(self.directory/'workflow.json')['stages']['keyword_research']['attempts']))
 
     def test_timeout_records_real_command_and_failure(self):
@@ -127,7 +133,7 @@ class ResearchWorkflowTests(unittest.TestCase):
     def test_changed_input_or_successful_checkpoint_rejects_resume(self):
         flow = new_run(self.source, self.directory, 'keywords')
         with patch('shared.quality_gates.validate_keyword_research'):
-            self.assertEqual(0, flow.drive(self.recipe()))
+            self.complete_preview(flow)
         Path(flow.state['current_workbook']).write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError, '已变化'):
             Workflow(self.directory).drive()
@@ -145,7 +151,7 @@ class ResearchWorkflowTests(unittest.TestCase):
     def test_explicit_reset_retains_outputs_and_does_not_mark_full_complete(self):
         flow = new_run(self.source, self.directory, 'keywords')
         with patch('shared.quality_gates.validate_keyword_research'):
-            self.assertEqual(0, flow.drive(self.recipe()))
+            self.complete_preview(flow)
         output = Path(flow.state['current_workbook'])
         flow.reset('keyword_research', '重新采集本批关键词')
         self.assertTrue(output.exists())
