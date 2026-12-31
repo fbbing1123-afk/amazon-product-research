@@ -542,7 +542,8 @@ def close_drawer_if_open(page) -> str:
             const rect = el.getBoundingClientRect();
             return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
           };
-          const drawer = document.querySelector('#search-anlysis-drawer-echarts-trends') || document.querySelector('.el-drawer__wrapper');
+          // 趋势抽屉可能残留隐藏节点，必须找到当前可见的抽屉。
+          const drawer = [...document.querySelectorAll('#search-anlysis-drawer-echarts-trends, .el-drawer__wrapper')].find(isVisible);
           if (!drawer || !isVisible(drawer)) return 'already-closed';
           const closeBtn = drawer.querySelector('.fa.fa-times.close')
             || drawer.querySelector('.close-wrap .close')
@@ -668,11 +669,16 @@ def search_keyword(page, keyword: str) -> None:
           const input = document.querySelector('input[placeholder*="输入关键词"]');
           const inputRect = input && input.getBoundingClientRect();
           const buttons = [...document.querySelectorAll('button, .el-button')].filter(isVisible);
-          const queryButtons = buttons.filter(b => (b.innerText || b.textContent || '').trim().includes('立即查询'));
-          const btn = (inputRect && queryButtons.find(b => {
+          const isQuery = b => /^(立即查询|查询|搜索|Search|Search Now)$/i.test((b.innerText || b.textContent || '').trim());
+          // 优先限定当前关键词输入框的查询区，禁止把查询历史当成搜索提交。
+          const group = input && input.closest('.el-input-group');
+          const localButtons = group ? [...group.querySelectorAll('.el-input-group__append button, .el-input-group__append .el-button')].filter(isVisible) : [];
+          const localQuery = localButtons.find(isQuery);
+          const queryButtons = buttons.filter(isQuery);
+          const btn = localQuery || (inputRect && queryButtons.find(b => {
             const rect = b.getBoundingClientRect();
             return Math.abs(rect.y - inputRect.y) < 80 && rect.x > inputRect.x;
-          })) || queryButtons[0] || buttons.find(b => /查询|搜索|Search/i.test((b.innerText || b.textContent || '').trim()));
+          })) || (queryButtons.length === 1 ? queryButtons[0] : null);
           if (!btn) throw new Error('找不到“立即查询”按钮');
           btn.click();
         }"""

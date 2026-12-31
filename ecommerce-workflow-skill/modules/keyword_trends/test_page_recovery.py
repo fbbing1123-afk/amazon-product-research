@@ -82,6 +82,30 @@ class PageRecoveryTests(unittest.TestCase):
         result = runner.wait_first_row_ready(self.page, 'squishy storage organizer', timeout_ms=1000)
         self.assertTrue(result['hasKeyword'])
 
+    def test_keyword_query_uses_input_group_and_never_history(self):
+        self.show('''<button onclick="window.historyClicked=true">查询历史</button>
+            <div class="el-input-group"><input placeholder="输入关键词" />
+            <div class="el-input-group__append"><button onclick="window.queryClicked=true">查询</button></div></div>''', working=False)
+        with patch.object(runner, 'sleep'), patch.object(runner, 'wait_first_row_ready'):
+            runner.search_keyword(self.page, 'book cutting board set')
+        self.assertTrue(self.page.evaluate('window.queryClicked'))
+        self.assertIsNone(self.page.evaluate('window.historyClicked'))
+
+    def test_keyword_query_rejects_history_when_submit_missing(self):
+        self.show('<button onclick="window.historyClicked=true">查询历史</button>')
+        with patch.object(runner, 'sleep'), patch.object(runner, 'wait_first_row_ready'):
+            with self.assertRaisesRegex(Exception, '立即查询'):
+                runner.search_keyword(self.page, 'book cutting boards')
+        self.assertIsNone(self.page.evaluate('window.historyClicked'))
+
+    def test_visible_history_closes_past_hidden_trend_drawer(self):
+        self.show('''<div id="search-anlysis-drawer-echarts-trends" style="display:none"></div>
+            <div class="el-drawer__wrapper"><button class="el-drawer__close-btn"
+            onclick="this.parentElement.style.display='none';window.historyClosed=true">关闭</button></div>''')
+        with patch.object(runner, 'sleep'):
+            self.assertEqual('clicked', runner.close_drawer_if_open(self.page))
+        self.assertTrue(self.page.evaluate('window.historyClosed'))
+
     def test_refresh_grace_keeps_one_start_time_across_polls(self):
         page = unittest.mock.Mock()
         observed = []
