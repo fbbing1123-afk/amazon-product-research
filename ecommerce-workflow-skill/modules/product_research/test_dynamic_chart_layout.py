@@ -7,6 +7,7 @@ import zipfile
 from openpyxl import Workbook, load_workbook
 from openpyxl.drawing.image import Image
 from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor, TwoCellAnchor
+from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Alignment, Border, PatternFill, Side
 from PIL import Image as PillowImage
 
@@ -175,6 +176,25 @@ class DynamicChartLayoutTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "必须唯一"):
                 self.insert(source, "absent.xlsx")
             self.assertFalse((self.root / "absent.xlsx").exists())
+
+    def test_replaces_existing_local_images_only_in_three_report_regions(self):
+        wb = self.fixture()
+        for anchor in ('B19', 'B21', 'B22', 'B23'):
+            wb.active.add_image(Image(str(self.picture)), anchor)
+        # 原生图表不是待替换图片，即使锚点相同也应保留其对象。
+        wb.active['J1'], wb.active['J2'] = 1, 2
+        chart = BarChart()
+        chart.add_data(Reference(wb.active, min_col=10, min_row=1, max_row=2))
+        wb.active.add_chart(chart, 'B21')
+        source = self.save(wb, 'local-charts.xlsx')
+        output, _ = self.insert(source, 'local-replaced.xlsx')
+        loaded = load_workbook(output)
+        self.addCleanup(loaded.close)
+        self.assertEqual([18, 20, 21, 22], [image.anchor._from.row for image in loaded.active._images])
+        self.assertEqual(1, len(loaded.active._charts))
+        with zipfile.ZipFile(source) as old, zipfile.ZipFile(output) as new:
+            self.assertEqual(old.read('xl/charts/chart1.xml'), new.read('xl/charts/chart1.xml'))
+            self.assertEqual(old.read('xl/worksheets/sheet1.xml'), new.read('xl/worksheets/sheet1.xml'))
 
     def test_missing_image_region_does_not_use_conclusion_area(self):
         wb = self.fixture()

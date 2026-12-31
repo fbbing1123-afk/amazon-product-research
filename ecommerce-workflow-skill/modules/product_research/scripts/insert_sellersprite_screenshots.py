@@ -154,13 +154,24 @@ def insert_screenshots(source: Path, output: Path, images: dict[str, Path], shee
         drawing_rels = (minidom.parseString(original.read(drawing_rel_part)) if drawing_rel_part in parts
                         else document(REL, "Relationships"))
         old_media = {}
-        # 只替换本入口创建的三张图，保留其它截图和图表。
+        target_starts = {(area.min_col - 1, area.min_row - 1): key for key, area in regions.items()}
+        # 替换三个指定图框内的旧图片，避免本地分布图与网页图叠在同一格。
+        # 其它位置的图片及原生图表对象保持，不按整张工作表清空绘图。
         for node in list(drawing.documentElement.childNodes):
             if node.nodeType != node.ELEMENT_NODE:
                 continue
             names = elements(node, DRAWING, "cNvPr")
+            key = None
             if names and names[0].getAttribute("name") in {PREFIX + key for key in CHARTS}:
                 key = names[0].getAttribute("name")[len(PREFIX):]
+            elif elements(node, DRAWING, "pic"):
+                starts = elements(node, DRAWING, "from")
+                if starts:
+                    col = elements(starts[0], DRAWING, "col")
+                    row = elements(starts[0], DRAWING, "row")
+                    if col and row:
+                        key = target_starts.get((int(col[0].firstChild.nodeValue), int(row[0].firstChild.nodeValue)))
+            if key is not None:
                 blips = elements(node, ART, "blip")
                 if blips:
                     rid = blips[0].getAttributeNS(OFFICE, "embed")
@@ -193,7 +204,7 @@ def insert_screenshots(source: Path, output: Path, images: dict[str, Path], shee
                     "Id": rid, "Type": OFFICE + "/image",
                     "Target": posixpath.relpath(media_part, posixpath.dirname(drawing_part))})
             changes[media_part] = payload
-            # 只定位到标签右侧图框的起点，按原像素1:1浮动，留给用户手动调整。
+            # 原像素浮动定位，全部填数完成后再由统一入口嵌入单元格。
             cx, cy = iw * EMU, ih * EMU
             anchor = append(drawing.documentElement, DRAWING, "xdr:oneCellAnchor", {"xmlns:xdr": DRAWING, "xmlns:a": ART, "xmlns:r": OFFICE})
             start = append(anchor, DRAWING, "xdr:from")
