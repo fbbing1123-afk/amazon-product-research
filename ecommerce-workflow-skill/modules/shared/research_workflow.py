@@ -156,6 +156,8 @@ def new_run(source, directory, scope='full', site=None, postal=None):
         raise ValueError('市场调研A3没有本批反查ASIN')
     if 'review_download' in required and not context['competitor_asins']:
         raise ValueError('竞品分析页没有本批竞品ASIN')
+    from shared.report_delivery import screened_source
+    screened = screened_source(directory, source, context['site'])
     snapshot = directory / '00-input.xlsx'
     if snapshot.exists() or source == snapshot:
         raise ValueError('输入快照位置已被占用，请使用新批次目录')
@@ -173,7 +175,7 @@ def new_run(source, directory, scope='full', site=None, postal=None):
         # 商品源指纹仍按坐标严格核验，在本批工作副本完成列调整后建立基线。
         context = workbook_context(current, context['site'], image_preflight=scope in {'full', 'market'})
     state = {'schema': 'research-workflow.v1', 'run_id': uuid.uuid4().hex, 'scope': scope,
-             'created_at': now(), 'status': 'pending', 'source': str(source), 'source_sha256': sha(source),
+             'screened_source': screened, 'created_at': now(), 'status': 'pending', 'source': str(source), 'source_sha256': sha(source),
              'snapshot': str(snapshot), 'context': context, 'postal_code': postal or get_marketplace(context['site']).postal_code,
              'current_workbook': str(current), 'python': sys.executable,
              'initial_workbook': str(current), 'initial_files': initial_files,
@@ -492,6 +494,23 @@ class Workflow:
                     '--postal-code', self.state['postal_code']]}], 'discover_downloads': True}
         return None
 
+    def deliver(self):
+        from shared.report_delivery import publish
+        destination = Path(self.state.get('delivery_dir') or Path.home() / 'Desktop' / '亚马逊产品调研流程输出表')
+        self.state['delivery_dir'] = str(destination)
+        self.state.pop('delivery', None)
+        try:
+            with self.timer.measure('stage.final.delivery', 'delivery', '报告命名与筛选副本交付'):
+                delivery = publish(self.state, self.directory, destination)
+        except (ValueError, OSError, KeyError) as error:
+            self.state.update(status='delivery_failed', delivery_error=str(error))
+            self.event('delivery_failed', error=str(error))
+            self.save()
+            raise
+        self.state.pop('delivery_error', None)
+        self.state['delivery'] = delivery
+        self.event('delivery_succeeded', **delivery)
+
     def drive(self, recipe=None, retry=False):
         """持续执行可用脚本；需要AI时输出任务，未完成返回2，失败返回1。"""
         self.integrity()
@@ -499,8 +518,12 @@ class Workflow:
         if set(recipes) - set(self.state['stages']) or 'final' in recipes:
             raise ValueError('recipe包含本批范围外阶段或保留的final阶段；最终验收和嵌入不能替换')
         if self.next_stage() is None and self.state['status'] in {'completed', 'completed_scope'}:
-            self.timer.export()
-            return 0
+            # 旧批次或交付文件缺失时仅补交副本，绝不重新采集或嵌图。
+            delivery = self.state.get('delivery', {})
+            hashes = delivery.get('hashes', {})
+            if hashes and all(Path(delivery[k]).is_file() and sha(delivery[k]) == v for k, v in hashes.items()):
+                self.timer.export()
+                return 0
         while stage := self.next_stage():
             item = self.state['stages'][stage]
             if item['status'] in {'failed', 'running'} and not retry:
@@ -584,8 +607,9 @@ class Workflow:
                 self.task(stage, str(error))
                 return 1
             retry = False
+        self.deliver()
         self.state['status'] = 'completed' if self.state['scope'] == 'full' else 'completed_scope'
-        self.state['finished_at'] = now()
+        self.state.setdefault('finished_at', now())
         self.event('workflow_finished', scope=self.state['scope'], workbook=self.state['current_workbook'])
         self.save()
         (self.directory / 'next-task.json').unlink(missing_ok=True)
@@ -611,6 +635,10 @@ class Workflow:
             self.state.pop('analyses', None)
         self.state['status'] = 'pending'
         self.state.pop('finished_at', None)
+        self.state.pop('delivery', None)
+        self.state.pop('delivery_error', None)
+        if 'keyword_research' in stages[index:]:
+            self.state.pop('keyword_zh', None)
         self.timer.reset(['stage.' + name for name in stages[index:]], reason)
         self.event('stages_reset', stage=stage, reason=reason)
         self.save()
@@ -651,6 +679,8 @@ def main():
     for command in (start, run, accept, reset, sub.choices['status']):
         command.add_argument('--run-dir', type=Path, required=True)
     for command in (start, run, accept):
+        command.add_argument('--delivery-dir', type=Path, help='成品和筛选副本输出目录，默认桌面亚马逊产品调研流程输出表')
+        command.add_argument('--keyword-zh', help='最高相关产品数关键词缺译或误译时补充其中文译名')
         command.add_argument('--recipe', type=Path, help='本机阶段命令JSON，参数数组执行，不使用shell')
     args = parser.parse_args()
     try:
@@ -677,6 +707,9 @@ def main():
                     print(json.dumps(state, ensure_ascii=False, indent=2))
                     return 0 if state['status'] == 'completed_scope' else 2
                 workflow = new_run(state['workbook'], args.run_dir, state['scope'], state['site'], state['postal'])
+                for key in ('delivery_dir', 'keyword_zh'):
+                    if state.get(key):
+                        workflow.state[key] = state[key]
             else:
                 workflow = Workflow(args.run_dir)
             if args.action == 'reset':
@@ -687,12 +720,23 @@ def main():
                 code = 0 if workflow.state['status'].startswith('completed') else 2
             else:
                 workflow.integrity()
+                if args.delivery_dir or args.keyword_zh:
+                    workflow.state.pop('delivery', None)
+                    if args.delivery_dir:
+                        workflow.state['delivery_dir'] = str(args.delivery_dir.resolve())
+                    if args.keyword_zh:
+                        workflow.state['keyword_zh'] = args.keyword_zh
+                    workflow.save()
                 if args.action == 'accept':
                     workflow.accept(args.stage, read_json(args.result))
                 recipe = read_json(args.recipe) if args.recipe else None
                 code = workflow.drive(recipe, getattr(args, 'retry', False))
+            delivery = workflow.state.get('delivery', {})
             print(json.dumps({'status': workflow.state['status'], 'scope': workflow.state['scope'],
-                              'next_stage': workflow.next_stage(), 'workbook': workflow.state['current_workbook'],
+                              'next_stage': workflow.next_stage(),
+                              'workbook': delivery.get('workbook', workflow.state['current_workbook']),
+                              'cleaned_source': delivery.get('cleaned_source'),
+                              'checkpoint': workflow.state['current_workbook'], 'delivery': delivery,
                               **workflow.timer.result(),
                               'run_dir': str(workflow.directory)}, ensure_ascii=False, indent=2))
             return code

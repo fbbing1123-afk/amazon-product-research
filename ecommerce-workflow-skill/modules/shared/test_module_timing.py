@@ -220,6 +220,10 @@ class TimingWorkflowIntegrationTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        # 测试成品只能写入临时桌面。
+        home = patch('pathlib.Path.home', return_value=self.root)
+        home.start()
+        self.addCleanup(home.stop)
         self.source, self.directory = self.root/'input.xlsx', self.root/'batch'
         book = Workbook()
         book.active.title = '测试-市场调研'
@@ -253,7 +257,8 @@ with t.measure('stage.keyword_research.function.child','keywords','真实子进�
         self.assertEqual(Path(flow.state['current_workbook']).read_bytes(), final_before)
         flow.reset('keyword_research', '重采')
         self.assertEqual(flow.timer.load()['steps'], {})
-        self.assertEqual(len(flow.timer.load()['history'][0]['steps']), 3)
+        self.assertIn('stage.final.delivery', state)
+        self.assertEqual(flow.timer.load()['history'][0]['steps'], state)
 
     def test_ai_waiting_resume_and_accept_close_same_interval(self):
         flow = new_run(self.source, self.directory, 'keywords')

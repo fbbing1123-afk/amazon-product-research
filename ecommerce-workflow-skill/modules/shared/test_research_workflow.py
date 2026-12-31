@@ -18,6 +18,10 @@ class ResearchWorkflowTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
+        # 自动交付测试使用临时桌面，避免测试产物写入真实用户目录。
+        home = patch('pathlib.Path.home', return_value=self.root)
+        home.start()
+        self.addCleanup(home.stop)
         self.source, self.directory = self.root/'input.xlsx', self.root/'batch'
         book = Workbook()
         sheet = book.active

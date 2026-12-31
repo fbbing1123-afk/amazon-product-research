@@ -53,6 +53,10 @@ def _prepare(args, timer):
         raise ValueError('单独补评论请用 --source 提供已有竞品分析的调研表')
     if args.task_id and (state['manual'] or args.ai_export):
         raise ValueError('任务 ID 只用于续跑未导出的 AI 报告')
+    if getattr(args, 'delivery_dir', None):
+        state['delivery_dir'] = str(args.delivery_dir.resolve())
+    if getattr(args, 'keyword_zh', None):
+        state['keyword_zh'] = args.keyword_zh
     if args.product_name:
         state['name'] = args.product_name
     if args.task_id:
