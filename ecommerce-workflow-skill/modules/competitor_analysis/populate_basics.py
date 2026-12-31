@@ -71,6 +71,9 @@ def competitor_asins(worksheet, *, allow_empty=False) -> list[str]:
         candidates.append(worksheet.cell(1, 1).value)
     # 详情页链接是可靠的ASIN来源；其它单元格只接受完整的ASIN文本。
     for row in worksheet.iter_rows(min_row=1, max_row=min(5, worksheet.max_row)):
+        # 品牌名可能恰好是10位且以B开头，不能作为商品身份来源。
+        if any(normalize_text(cell.value) == '品牌' for cell in row[:2]):
+            continue
         for cell in row:
             if cell.hyperlink and cell.hyperlink.target:
                 link = normalize_text(cell.hyperlink.target)

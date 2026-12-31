@@ -16,6 +16,7 @@ from openpyxl.styles import Alignment, Border, PatternFill, Side
 from PIL import Image as PillowImage
 
 from competitor_analysis.populate_basics import (
+    competitor_asins,
     comparison_rich_text,
     excel_column_width_to_pixels,
     fit_image_to_cell,
@@ -31,6 +32,24 @@ from competitor_analysis.populate_basics import (
 
 
 class PopulateCompetitorBasicsTests(unittest.TestCase):
+    def test_brand_names_are_not_added_to_competitor_asins(self):
+        ws = Workbook().active
+        ws['A1'] = '4. 竞品分析-US：B000000001/B000000002'
+        ws['A2'] = '品牌'
+        ws['C2'], ws['D2'] = 'Blazeavian', 'B012345678'
+        ws['A4'] = '详情页链接'
+        for column, asin in zip(('C', 'D'), ('B000000001', 'B000000002')):
+            cell = ws[f'{column}4']
+            cell.value = f'https://www.amazon.com/dp/{asin}'
+            cell.hyperlink = cell.value
+        self.assertEqual(['B000000001', 'B000000002'], competitor_asins(ws))
+
+    def test_unlabelled_asin_and_product_links_remain_supported(self):
+        ws = Workbook().active
+        ws['C2'] = 'B000000001'
+        ws['D2'] = 'https://www.amazon.com/dp/B000000002'
+        self.assertEqual(['B000000001', 'B000000002'], competitor_asins(ws))
+
     def test_selling_points_must_be_chinese_one_by_one(self):
         self.assertEqual(
             normalize_selling_points("中文卖点\nEnglish raw listing"),
