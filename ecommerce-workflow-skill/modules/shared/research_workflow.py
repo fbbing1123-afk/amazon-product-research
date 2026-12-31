@@ -22,6 +22,7 @@ from shared.marketplaces import get_marketplace
 from shared.review_completion import load_analyses
 from shared.keyword_recovery import status_path, read_gaps
 from shared.process_control import terminate_command_tree
+from shared.module_timing import ModuleTimer, STAGE_TIMINGS, TIMING_DIR_ENV, TIMING_PARENT_ENV
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -235,6 +236,7 @@ def download_sources(result, directory, expected):
 class Workflow:
     def __init__(self, directory):
         self.directory = Path(directory).resolve()
+        self.timer = ModuleTimer(self.directory)
         self.state = read_json(self.directory / 'workflow.json')
         if self.state.get('schema') != 'research-workflow.v1':
             raise ValueError('不支持的工作流状态版本')
@@ -250,6 +252,7 @@ class Workflow:
 
     def save(self):
         self.state['updated_at'] = now()
+        self.state['timing_reports'] = self.timer.export()
         write_json(self.directory / 'workflow.json', self.state)
 
     def integrity(self):
@@ -284,6 +287,7 @@ class Workflow:
                 'documentation': str(ROOT / DOCS[stage]), 'sources': self.state.get('sources', []),
                 'recovery_documentation': str(ROOT / 'docs/ai_recovery.md'),
                 'keyword_gaps': self.state.get('keyword_gaps', {}),
+                'timing_reports': self.timer.paths,
                 'diagnostics': {'attempt_directory': str(attempt_dir) if attempt_dir else None,
                                 'stdout': command.get('stdout'), 'stderr': command.get('stderr'),
                                 'error_type': command.get('error_type'), 'failure_evidence': evidence,
@@ -382,6 +386,7 @@ class Workflow:
         except Exception as error:
             if imported:
                 self.state['stages'][stage].update(status='failed', error=str(error))
+                self.timer.finish('stage.' + stage, *STAGE_TIMINGS[stage], status='failed')
                 self.state['status'] = 'failed'
                 self.event('checkpoint_rejected', stage=stage, error=str(error))
                 self.save()
@@ -390,6 +395,7 @@ class Workflow:
         item = self.state['stages'][stage]
         item.pop('error', None)
         item.update(status='succeeded', workbook=str(path), files=files, finished_at=now())
+        self.timer.finish('stage.' + stage, *STAGE_TIMINGS[stage])
         self.state.update(extra, current_workbook=str(path), status='running')
         self.event('checkpoint_imported' if imported else 'stage_succeeded', stage=stage, workbook=str(path), files=files)
         self.save()
@@ -408,6 +414,8 @@ class Workflow:
         if timeout <= 0:
             raise ValueError('命令超时必须大于0')
         env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
+        env[TIMING_DIR_ENV] = str(self.directory)
+        env[TIMING_PARENT_ENV] = 'stage.' + stage
         env['PYTHONPATH'] = str(ROOT / 'modules') + os.pathsep + str(ROOT)
         runtime = ROOT / '.workflow-state/runtime.json'
         if runtime.exists() and read_json(runtime).get('node_modules'):
@@ -424,6 +432,7 @@ class Workflow:
                     except subprocess.TimeoutExpired:
                         elapsed = time.monotonic() - start
                         self.event('command_progress', stage=stage, pid=process.pid, elapsed_seconds=round(elapsed, 2))
+                        self.timer.export()
                         print(json.dumps({'stage': stage, 'status': 'running', 'elapsed_seconds': round(elapsed),
                                           'stdout': str(stdout), 'stderr': str(stderr)}, ensure_ascii=False), flush=True)
                         if elapsed >= timeout:
@@ -490,6 +499,7 @@ class Workflow:
         if set(recipes) - set(self.state['stages']) or 'final' in recipes:
             raise ValueError('recipe包含本批范围外阶段或保留的final阶段；最终验收和嵌入不能替换')
         if self.next_stage() is None and self.state['status'] in {'completed', 'completed_scope'}:
+            self.timer.export()
             return 0
         while stage := self.next_stage():
             item = self.state['stages'][stage]
@@ -499,6 +509,9 @@ class Workflow:
             attempt = self.directory / stage / f'attempt-{len(item["attempts"]) + 1:03d}'
             attempt.mkdir(parents=True, exist_ok=True)
             spec = recipes.get(stage) or self.defaults(stage, attempt)
+            # 首次交给AI时就开始，重复查询和续跑不重置原开始时间。
+            self.timer.begin('stage.' + stage, *STAGE_TIMINGS[stage],
+                             status='waiting_ai' if spec is None and stage != 'final' else 'running')
             if spec is None and stage != 'final':
                 item['status'] = 'waiting_ai'
                 self.state['status'] = 'waiting_ai'
@@ -565,6 +578,7 @@ class Workflow:
                 item.update(status='failed', error=str(error), finished_at=now())
                 item['attempts'][-1].update(error=str(error), finished_at=item['finished_at'])
                 self.state['status'] = 'failed'
+                self.timer.fail_running('stage.' + stage)
                 self.event('stage_failed', stage=stage, error=str(error))
                 self.save()
                 self.task(stage, str(error))
@@ -597,6 +611,7 @@ class Workflow:
             self.state.pop('analyses', None)
         self.state['status'] = 'pending'
         self.state.pop('finished_at', None)
+        self.timer.reset(['stage.' + name for name in stages[index:]], reason)
         self.event('stages_reset', stage=stage, reason=reason)
         self.save()
         (self.directory / 'next-task.json').unlink(missing_ok=True)
@@ -628,6 +643,8 @@ def main():
     accept.add_argument('--stage', choices=STAGES, required=True)
     accept.add_argument('--result', type=Path, required=True)
     sub.add_parser('status', help='核验指纹并显示本批真实状态')
+    timings = sub.add_parser('timings', help='按调研表模块导出开始、结束和耗时，不执行业务')
+    timings.add_argument('--run-dir', type=Path, required=True)
     reset = sub.add_parser('reset', help='撤销指定阶段及后续标记，不删除产物')
     reset.add_argument('--stage', choices=STAGES, required=True)
     reset.add_argument('--reason', required=True)
@@ -638,6 +655,12 @@ def main():
     args = parser.parse_args()
     try:
         with run_lock(args.run_dir):
+            if args.action == 'timings':
+                if not any((args.run_dir / name).exists() for name in ('workflow.json', 'selection.json', 'module-timing.json')):
+                    raise ValueError('目录中没有本批调研或计时记录')
+                timer = ModuleTimer(args.run_dir)
+                print(json.dumps({'timing_reports': timer.export(), **timer.summary()}, ensure_ascii=False, indent=2))
+                return 0
             preparing = (args.run_dir / 'selection.json').exists() and not (args.run_dir / 'workflow.json').exists()
             if args.action == 'start' and args.source:
                 if (preparing or args.scope not in SCOPES or args.asin or args.products or args.ai_export
@@ -670,6 +693,7 @@ def main():
                 code = workflow.drive(recipe, getattr(args, 'retry', False))
             print(json.dumps({'status': workflow.state['status'], 'scope': workflow.state['scope'],
                               'next_stage': workflow.next_stage(), 'workbook': workflow.state['current_workbook'],
+                              'timing_reports': workflow.timer.export(),
                               'run_dir': str(workflow.directory)}, ensure_ascii=False, indent=2))
             return code
     except (ValueError, OSError, KeyError, gates.QualityGateError) as error:

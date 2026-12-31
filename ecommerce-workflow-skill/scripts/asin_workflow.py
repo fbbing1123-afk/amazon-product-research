@@ -13,13 +13,14 @@ from shared.marketplaces import get_marketplace
 from shared.product_identity import site_from_product_url
 from shared.source_images import download_image, picture_bytes
 from shared.research_workflow import read_json, write_json, sha, workbook_context
+from shared.module_timing import ModuleTimer
 
 
 def parse_list(text):
     return normalize_asins(re.split(r'[/,，、\s]+', text)) if text else []
 
 
-def prepare(args):
+def _prepare(args, timer):
     """返回调研输入及批次信息。需要 AI 判断时留下待办，续跑不重复生成付费报告。"""
     directory = args.run_dir.resolve()
     checkpoint = directory / 'selection.json'
@@ -72,6 +73,16 @@ def prepare(args):
             state[key] = str(path.resolve())
 
     def wait(stage, message, **extra):
+        key, label = {
+            'ai_competitor': ('ai_competitor', 'AI找竞品报告与下载'),
+            'recover_report': ('ai_competitor', 'AI找竞品报告与下载'),
+            'product_export': ('main_details', '主商品资料补齐') if state.get('product_export_scope') == 'main'
+                              else ('product_details', '清洗后商品资料补齐'),
+            'screening': ('screening', '标题粗筛、五点及本地图片细筛'),
+            'selection': ('selection', '相关度评分与竞品ASIN选取'),
+            'product_name': ('workbook', '产品命名与调研表准备'),
+        }[stage]
+        timer.begin('prepare.' + key, 'preparation', label, status='waiting_ai')
         state.update(status='waiting_ai', next_stage=stage)
         write_json(checkpoint, state)
         write_json(task, dict(stage=stage, main=main, site=state['site'], message=message,
@@ -99,6 +110,9 @@ def prepare(args):
             raise ValueError(f'找竞品未完成，请检查任务记录及下载文件后续跑：{error}') from error
         state.update(source=str(dest), task_id=result['task_id'])
         write_json(checkpoint, state)
+    if state.get('source'):
+        timer.finish('prepare.ai_competitor', only_running=True)
+    timer.begin('prepare.source_read', 'preparation', '商品数据源读取与核对')
     if state.get('direct'):
         # 指定名单单跑不创建找竞品报告，商品字段留给原模块按实际详情取数。
         raw = {asin: {'ASIN': asin} for asin in state['direct']}
@@ -132,6 +146,11 @@ def prepare(args):
         images.update({k: v for k, v in extra_images.items() if k in market and k not in images})
         if not set(details).intersection(market):
             raise ValueError('商品明细与本批商品没有重合')
+    timer.finish('prepare.source_read', only_running=True)
+    if main in raw or main in details:
+        timer.finish('prepare.main_details', only_running=True)
+    if state.get('market_export_received'):
+        timer.finish('prepare.product_details', only_running=True)
     if main and main not in raw and main not in details:
         state.pop('product_hash', None)
         state['product_export_scope'] = 'main'
@@ -139,6 +158,7 @@ def prepare(args):
                     asins=[main], collection=build_collection_url([main], site))
     screening = None
     if (auto or state.get('screening')) and not state.get('direct'):
+        timer.begin('prepare.screening', 'preparation', '标题粗筛、五点及本地图片细筛')
         if not state.get('screening'):
             evidence = directory / 'screening-candidates.xlsx'
             write_candidates(raw, combine(main, raw, details, site), images, evidence, main=main)
@@ -171,6 +191,7 @@ def prepare(args):
         market = list(dict.fromkeys(([main] if main else []) + list(raw)))
         state['market_asins'] = market
         images = {a: data for a, data in images.items() if a in market}
+        timer.finish('prepare.screening', only_running=True)
     if needs_market and not state['manual'] and not state.get('market_export_received'):
         targets = market
         state['product_export_scope'] = 'market'
@@ -180,6 +201,7 @@ def prepare(args):
     state['missing_details'] = [a for a in market if details and a not in details and not state['manual']]
     selected = {}
     if auto:
+        timer.begin('prepare.selection', 'preparation', '相关度评分与竞品ASIN选取')
         # 原始竞品表常缺主款。优先用明细中的主图链接，缺图时由 AI 补查详情页。
         cache = directory / f'{main}-main.img'
         if main not in images and products[main].get('商品主图'):
@@ -231,7 +253,9 @@ def prepare(args):
     write_json(directory / 'lists.json', dict(market_asins=market, keyword_asins=keywords,
                competitor_asins=competitors, scoring=selected, skipped=skipped,
                missing_details=state['missing_details'], screening=screening))
+    timer.finish('prepare.selection', only_running=True)
     if scope != 'select':
+        timer.begin('prepare.workbook', 'preparation', '产品命名与调研表准备')
         if not state.get('name'):
             return wait('product_name', '根据主商品或用户指定名称确定产品简称，用 run --product-name 交回。')
         output = directory / 'prepared.xlsx'
@@ -240,7 +264,20 @@ def prepare(args):
         if context['keyword_asins'] != keywords or context['competitor_asins'] != competitors:
             raise ValueError('两组名单与模板回读结果不一致')
         state['workbook'] = str(output)
+        timer.finish('prepare.workbook', only_running=True)
     state.update(status='completed_scope' if scope in ('select', 'prepare') else 'ready', next_stage=None)
     write_json(checkpoint, state)
     task.unlink(missing_ok=True)
+    return state
+
+
+def prepare(args):
+    """准备阶段及AI交接沿用同一计时，业务失败也保存已耗时间。"""
+    timer = ModuleTimer(args.run_dir)
+    try:
+        state = _prepare(args, timer)
+    except BaseException:
+        timer.fail_running('prepare.')
+        raise
+    state['timing_reports'] = timer.export()
     return state

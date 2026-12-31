@@ -60,6 +60,16 @@ from shared.power import workflow_power_hold
 from shared.quality_gates import run_step_gate, validate_zip_package
 from shared.runtime_monitor import initialize_monitor, monitor_event
 from shared.keyword_recovery import copy_status
+from shared.module_timing import timed_function, timing_environment, SCRIPT_TIMINGS, TIMING_PARENT_ENV
+
+
+# 独立单项和统一调度共用记录，父子计时在汇总时自动去重。
+run_keyword_backfill = timed_function('keyword_backfill', 'keywords', '关键词反查与数据回填')(run_keyword_backfill)
+run_keyword_trends = timed_function('keyword_trends', 'keywords', '关键词搜索量、趋势与竞价')(run_keyword_trends)
+run_category_research = timed_function('category_research', 'categories', '类目节点、数量占比与截图')(run_category_research)
+run_product_research_charts = timed_function('market_charts', 'market', '整体指标、品牌及上架时间图表')(run_product_research_charts)
+run_market_analysis = timed_function('market_analysis', 'market', '市场数据分析与回填')(run_market_analysis)
+run_review_research = timed_function('review_research', 'competitors', '评论采集、整理与初步分析')(run_review_research)
 
 
 DEFAULT_STEPS = ("keyword_research", "category_research", "market_analysis", "review_research")
@@ -437,6 +447,7 @@ def _main(power_hold_stack: ExitStack) -> int:
     source = resolve_existing_file(args.source, "source")
     name = args.name or default_output_name(source)
     output_dir = ensure_dir(args.output_dir) if args.output_dir else ensure_dir(default_work_cache_dir())
+    timer = power_hold_stack.enter_context(timing_environment(output_dir / f'{name}_timing'))
     requested_site = args.keyword_backfill_site or args.site
     if str(requested_site or "").strip().upper() in {"AUTO", "自动", "自动识别"}:
         workflow_site = infer_site_from_workbook(source)
@@ -498,6 +509,8 @@ def _main(power_hold_stack: ExitStack) -> int:
             results["wps_images_floating_source"] = preprocessed
 
     for step in args.steps:
+        timing_key = f'{os.environ.get(TIMING_PARENT_ENV, "standalone")}.step.{step}'
+        timer.begin(timing_key, *SCRIPT_TIMINGS[step], restart=True)
         monitor_event("step_dispatched", step=step)
         validate_step_input(step, current_workbook, args)
         if step == "keyword_research":
@@ -655,6 +668,8 @@ def _main(power_hold_stack: ExitStack) -> int:
                 flush=True,
             )
 
+        timer.finish(timing_key)
+
     # 最终交付必须来自最后一个成功阶段，不能停留在中途的市场分析版本。
     if current_workbook != final_output:
         final_output.parent.mkdir(parents=True, exist_ok=True)
@@ -668,6 +683,7 @@ def _main(power_hold_stack: ExitStack) -> int:
     results["final_workbook"] = current_workbook
     results["workflow_monitor_jsonl"] = monitor_jsonl
     results["workflow_monitor_log"] = monitor_log
+    results.update({f'timing_{key}': Path(path) for key, path in timer.export().items()})
 
     if args.wps_embedded_output:
         embedded_output = Path(args.wps_embedded_output).expanduser().resolve()

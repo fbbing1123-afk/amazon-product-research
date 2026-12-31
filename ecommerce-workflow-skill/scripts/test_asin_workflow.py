@@ -12,6 +12,7 @@ from openpyxl import Workbook, load_workbook
 import asin_workflow
 from select_keyword_asins import ITEMS
 from shared.research_workflow import main, read_json, write_json, Workflow, sha
+from shared.module_timing import ModuleTimer
 
 
 class AsinWorkflowTests(unittest.TestCase):
@@ -57,6 +58,10 @@ class AsinWorkflowTests(unittest.TestCase):
             self.assertEqual(task['asins'], self.asins)
             self.assertEqual(task['source_sha256'], sha(self.source))
             self.assertFalse((self.batch / 'lists.json').exists())
+            timer = ModuleTimer(self.batch)
+            timing = timer.load()['steps']['prepare.screening']
+            first_start = timing['sessions'][0]['started_at']
+            self.assertEqual(timing['status'], 'waiting_ai')
             late = self.asins[10]
             self.review['matches'].pop(late)
             write_json(self.scores, self.review)
@@ -65,6 +70,11 @@ class AsinWorkflowTests(unittest.TestCase):
             self.review['matches'][late] = dict.fromkeys(ITEMS, 99)
             write_json(self.scores, self.review)
             self.assertEqual(self.invoke('run', '--scores', self.scores), 0)
+            timing = timer.load()['steps']
+            self.assertEqual(timing['prepare.screening']['sessions'][0]['started_at'], first_start)
+            self.assertEqual(len(timing['prepare.screening']['sessions']), 1)
+            self.assertEqual(timing['prepare.selection']['status'], 'succeeded')
+            self.assertTrue(Path(timer.paths['csv']).exists())
             result = read_json(self.batch / 'lists.json')
             self.assertEqual(result['market_asins'], self.asins)
             self.assertEqual(result['keyword_asins'], self.asins[:10])

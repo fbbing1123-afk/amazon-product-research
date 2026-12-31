@@ -5,6 +5,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -27,6 +28,7 @@ from review_research.prefetch_sellersprite_reviews import DownloadRouter, prefet
 from shared.browser_runtime import assert_project_browser, get_cdp_url
 from shared.amazon_access import AmazonAccessRequired, ensure_amazon_access_async, pending_amazon_access_page
 from shared.quality_gates import validate_category_research, validate_zip_package
+from shared.module_timing import ModuleTimer, TIMING_DIR_ENV, TIMING_PARENT_ENV
 from shared.asin_collection_links import infer_workbook_site
 from shared.marketplaces import get_marketplace, normalize_site_code, MARKETPLACES
 from shared.product_identity import product_asin as asin_from_input, product_url
@@ -63,12 +65,31 @@ def overlap_evidence(events):
             and any(start <= item['seconds'] <= end for start, end, _ in spans)]
 
 
+def record_timing(timer, parent, event, fields):
+    """并行预取中的市场计算及类目截图归入各自的调研模块。"""
+    phases = {'metrics': ('market', '整体销售情况指标计算'),
+              'basics_write': ('competitors', '竞品基础字段回填'),
+              'category': ('categories', '类目节点截图'),
+              'image_write': ('categories', '类目截图回填与校验')}
+    for phase, (module, label) in phases.items():
+        if event in (phase + '_started', phase + '_finished', phase + '_failed'):
+            suffix = f'.{fields["row"]}' if phase == 'category' else ''
+            key = f'{parent}.prefetch.{phase}{suffix}'
+            if event.endswith('_started'):
+                timer.begin(key, module, label + (f'（第{fields["row"]}行）' if suffix else ''), restart=True)
+            else:
+                timer.finish(key, module, label, status='failed' if event.endswith('_failed') else 'succeeded')
+            break
+
+
 async def execute(args):
     args.site = getattr(args, 'site', None) or 'US'
     asins, categories, partial = read_plan(args)
     candidates = await asyncio.to_thread(source_candidates, args.workbook, asins, args.site)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix='review-prefetch-', dir=args.output_dir)).resolve()
+    timer = ModuleTimer(os.environ.get(TIMING_DIR_ENV) or directory)
+    timing_parent = os.environ.get(TIMING_PARENT_ENV, 'standalone')
     print(f'试跑目录：{directory}', flush=True)
     manifest = {'schema': 'review-prefetch.v1', 'input': str(args.workbook.resolve()),
                 'input_sha256': hashlib.sha256(args.workbook.read_bytes()).hexdigest(),
@@ -77,6 +98,7 @@ async def execute(args):
                 'skip_metrics': args.skip_metrics, 'skip_categories': args.skip_categories}
     events, began = [], time.monotonic()
     def log(event, **fields):
+        record_timing(timer, timing_parent, event, fields)
         entry = {'event': event, 'seconds': round(time.monotonic()-began, 3), **fields}
         events.append(entry)
         with (directory/'events.jsonl').open('a', encoding='utf-8') as handle:
@@ -238,6 +260,8 @@ async def execute(args):
     manifest['status'] = ('completed_with_warnings' if any(r['status']=='incomplete_translation' for r in manifest['reviews'].values())
                           else 'completed') if reviews_ok and facts_ok and images_ok and capture_ok and market_ok and not manifest['errors'] else 'incomplete'
     manifest['elapsed_seconds'], manifest['finished_at'] = round(time.monotonic()-began, 3), now_iso()
+    timer.fail_running(timing_parent + '.prefetch.')
+    manifest['timing_reports'] = timer.export()
     checkpoint()
     print(json.dumps({'directory':str(directory), 'status':manifest['status'], 'elapsed_seconds':manifest['elapsed_seconds'],
                       'overlap_events':len(manifest['overlap_evidence'])}, ensure_ascii=False), flush=True)
